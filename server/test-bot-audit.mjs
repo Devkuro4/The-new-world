@@ -310,8 +310,9 @@ try {
   assert.equal((await command('.chess nonsense')).status,'error');
   assert.equal(profile().xp,chessXp);
 
-  const playSource = 'https://soundcloud.com/test-artist/audit-song';
   const youtubeSource = 'https://www.youtube.com/watch?v=audit123';
+  const playCache = join(scratch, 'play-cache');
+  rmSync(playCache,{recursive:true,force:true});
   const ytFixture = {
     contents: { twoColumnSearchResultsRenderer: { primaryContents: { sectionListRenderer: {
       contents: [{ itemSectionRenderer: { contents: [{ videoRenderer: {
@@ -319,11 +320,9 @@ try {
       } }] } }],
     } } } },
   };
-  const soundCloudEntry = { title: 'Audit Song', uploader: 'Beyoncé', webpage_url: playSource, duration: 180 };
   const originalFetch = globalThis.fetch;
   let youtubeRequests = 0;
-  let soundCloudResponse = JSON.stringify({ entries:[{ ...soundCloudEntry, title:'Unrelated upload' }, soundCloudEntry] });
-  let soundCloudAudio = true;
+  let youtubeDownloads = 0;
   globalThis.fetch = async (url) => {
     if (!String(url).startsWith('https://www.youtube.com/youtubei/')) throw Error('Unexpected playback fixture request');
     youtubeRequests++;
@@ -331,33 +330,32 @@ try {
   };
   globalThis.auditExecFile = (_bin, args, _options, callback) => {
     if (args.includes('--version')) return callback(null,'fixture','');
-    if (args.at(-1).startsWith('scsearch5:')) return callback(null,soundCloudResponse,'');
-    if (args.at(-1) === playSource && soundCloudAudio) {
-      assert.ok(!args.includes('--cookies'));
-      const output = args[args.indexOf('-o')+1].replace('%(ext)s','mp3');
+    if (args.at(-1) === youtubeSource) {
+      youtubeDownloads++;
+      const output = args[args.indexOf('-o')+1].replace('%(ext)s','m4a');
       writeFileSync(output,'fixture audio');
     }
     callback(null,'','');
   };
   try {
     const match = await command('.play audit song Beyonce');
-    assert.equal(match.handler,'SoundCloud Search');
-    assert.equal(match.cardLink,playSource);
-    assert.equal(youtubeRequests,0);
+    assert.equal(match.handler,'YouTube Search');
+    assert.equal(match.cardLink,youtubeSource);
+    assert.equal(youtubeRequests,1);
     const audio = await match.pendingMedia;
     assert.ok(audio.path);
     rmSync(audio.path);
-    soundCloudAudio = false;
-    const unavailable = await command('.play audit song Beyonce');
-    assert.equal(unavailable.cardLink,youtubeSource);
-    await unavailable.pendingMedia;
-    assert.equal(youtubeRequests,1);
-    soundCloudResponse = JSON.stringify({ entries:[{ ...soundCloudEntry, title:'Different recording' }] });
+    const cached = await command('.play audit song Beyonce');
+    assert.equal(cached.cardLink,youtubeSource);
+    const cachedAudio = await cached.pendingMedia;
+    assert.ok(cachedAudio.path);
+    rmSync(cachedAudio.path);
+    assert.equal(youtubeDownloads,1);
     assert.equal((await command('.play audit song',{source:'simulator'})).handler,'YouTube Search');
-    soundCloudResponse = 'temporary provider error';
     assert.equal((await command('.play audit song',{source:'simulator'})).cardLink,youtubeSource);
-    assert.equal(youtubeRequests,3);
+    assert.equal(youtubeRequests,4);
   } finally {
+    rmSync(playCache,{recursive:true,force:true});
     globalThis.fetch = originalFetch;
     delete globalThis.auditExecFile;
   }
