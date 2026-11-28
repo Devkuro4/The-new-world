@@ -1,23 +1,30 @@
+# yaml-language-server: $schema=https://render.com/schema/render.yaml.json
+#
+# Render Blueprint for a fresh Pieck deployment.
+# Secret values are requested during Blueprint creation and are never stored here.
+
 services:
   - type: web
     name: the-new-world-pieck-bot
     runtime: node
     plan: free
+    branch: main
+    autoDeployTrigger: commit
     buildCommand: npm install --include=dev && npm run build && mkdir -p bin && curl -sL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o bin/yt-dlp && chmod +x bin/yt-dlp && (command -v ffmpeg >/dev/null || (curl -fsSL https://github.com/eugeneware/ffmpeg-static/releases/download/b6.0/ffmpeg-linux-x64 -o bin/ffmpeg && chmod +x bin/ffmpeg))
     startCommand: npm start
     healthCheckPath: /api/health
+    maxShutdownDelaySeconds: 30
     envVars:
       - key: NODE_ENV
         value: production
       - key: NODE_VERSION
         value: 22.22.0
-      - key: GROQ_API_KEY
-        sync: false
       - key: YTDLP_PATH
         value: ./bin/yt-dlp
       - key: DATA_DIR
         value: ./data
-
+      - key: GROQ_API_KEY
+        sync: false
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
