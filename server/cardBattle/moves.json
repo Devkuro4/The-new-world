@@ -9448,5 +9448,2705 @@
         "variant": 9
       }
     }
+  ],
+  "variant-38ffa294-36ba-49b3-a60e-cbd6d28f2c2d": [
+    {
+      "id": "variant-38ffa294-36ba-49b3-a60e-cbd6d28f2c2d:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-38ffa294-36ba-49b3-a60e-cbd6d28f2c2d:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-38ffa294-36ba-49b3-a60e-cbd6d28f2c2d:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-38ffa294-36ba-49b3-a60e-cbd6d28f2c2d:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#71d98b",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-38ffa294-36ba-49b3-a60e-cbd6d28f2c2d:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#71d98b",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-38ffa294-36ba-49b3-a60e-cbd6d28f2c2d:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#71d98b",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-38ffa294-36ba-49b3-a60e-cbd6d28f2c2d:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-38ffa294-36ba-49b3-a60e-cbd6d28f2c2d:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#71d98b",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-38ffa294-36ba-49b3-a60e-cbd6d28f2c2d:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#71d98b",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-7cebe0e2-5115-4009-8594-fd7c9d07dcfa": [
+    {
+      "id": "variant-7cebe0e2-5115-4009-8594-fd7c9d07dcfa:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-7cebe0e2-5115-4009-8594-fd7c9d07dcfa:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-7cebe0e2-5115-4009-8594-fd7c9d07dcfa:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-7cebe0e2-5115-4009-8594-fd7c9d07dcfa:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#71d98b",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-7cebe0e2-5115-4009-8594-fd7c9d07dcfa:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#71d98b",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-7cebe0e2-5115-4009-8594-fd7c9d07dcfa:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#71d98b",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-7cebe0e2-5115-4009-8594-fd7c9d07dcfa:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-7cebe0e2-5115-4009-8594-fd7c9d07dcfa:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#71d98b",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-7cebe0e2-5115-4009-8594-fd7c9d07dcfa:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#71d98b",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-62041cc8-f142-4975-9c5d-dcdaa065b4fa": [
+    {
+      "id": "variant-62041cc8-f142-4975-9c5d-dcdaa065b4fa:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-62041cc8-f142-4975-9c5d-dcdaa065b4fa:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-62041cc8-f142-4975-9c5d-dcdaa065b4fa:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-62041cc8-f142-4975-9c5d-dcdaa065b4fa:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#69b8ff",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-62041cc8-f142-4975-9c5d-dcdaa065b4fa:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#69b8ff",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-62041cc8-f142-4975-9c5d-dcdaa065b4fa:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#69b8ff",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-62041cc8-f142-4975-9c5d-dcdaa065b4fa:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-62041cc8-f142-4975-9c5d-dcdaa065b4fa:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#69b8ff",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-62041cc8-f142-4975-9c5d-dcdaa065b4fa:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#69b8ff",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-5e1b1f62-f420-43cb-8d4a-303ec6518a52": [
+    {
+      "id": "variant-5e1b1f62-f420-43cb-8d4a-303ec6518a52:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-5e1b1f62-f420-43cb-8d4a-303ec6518a52:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-5e1b1f62-f420-43cb-8d4a-303ec6518a52:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-5e1b1f62-f420-43cb-8d4a-303ec6518a52:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-5e1b1f62-f420-43cb-8d4a-303ec6518a52:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-5e1b1f62-f420-43cb-8d4a-303ec6518a52:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#bd7dff",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-5e1b1f62-f420-43cb-8d4a-303ec6518a52:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-5e1b1f62-f420-43cb-8d4a-303ec6518a52:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-5e1b1f62-f420-43cb-8d4a-303ec6518a52:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#bd7dff",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-01dd49de-b9d3-454b-8d57-58239b9fbb5c": [
+    {
+      "id": "variant-01dd49de-b9d3-454b-8d57-58239b9fbb5c:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#ff6b6b",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-01dd49de-b9d3-454b-8d57-58239b9fbb5c:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#ff6b6b",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-01dd49de-b9d3-454b-8d57-58239b9fbb5c:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#ff6b6b",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-01dd49de-b9d3-454b-8d57-58239b9fbb5c:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#ff6b6b",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-01dd49de-b9d3-454b-8d57-58239b9fbb5c:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#ff6b6b",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-01dd49de-b9d3-454b-8d57-58239b9fbb5c:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#ff6b6b",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-01dd49de-b9d3-454b-8d57-58239b9fbb5c:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#ff6b6b",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-01dd49de-b9d3-454b-8d57-58239b9fbb5c:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#ff6b6b",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-01dd49de-b9d3-454b-8d57-58239b9fbb5c:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#ff6b6b",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-ed6da7fe-b147-4df9-8326-7d63388a12a6": [
+    {
+      "id": "variant-ed6da7fe-b147-4df9-8326-7d63388a12a6:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-ed6da7fe-b147-4df9-8326-7d63388a12a6:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-ed6da7fe-b147-4df9-8326-7d63388a12a6:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-ed6da7fe-b147-4df9-8326-7d63388a12a6:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#69b8ff",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-ed6da7fe-b147-4df9-8326-7d63388a12a6:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#69b8ff",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-ed6da7fe-b147-4df9-8326-7d63388a12a6:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#69b8ff",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-ed6da7fe-b147-4df9-8326-7d63388a12a6:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-ed6da7fe-b147-4df9-8326-7d63388a12a6:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#69b8ff",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-ed6da7fe-b147-4df9-8326-7d63388a12a6:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#69b8ff",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-760f6b68-f086-4297-bdbc-84d6f5e90c09": [
+    {
+      "id": "variant-760f6b68-f086-4297-bdbc-84d6f5e90c09:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-760f6b68-f086-4297-bdbc-84d6f5e90c09:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-760f6b68-f086-4297-bdbc-84d6f5e90c09:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-760f6b68-f086-4297-bdbc-84d6f5e90c09:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#71d98b",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-760f6b68-f086-4297-bdbc-84d6f5e90c09:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#71d98b",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-760f6b68-f086-4297-bdbc-84d6f5e90c09:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#71d98b",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-760f6b68-f086-4297-bdbc-84d6f5e90c09:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-760f6b68-f086-4297-bdbc-84d6f5e90c09:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#71d98b",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-760f6b68-f086-4297-bdbc-84d6f5e90c09:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#71d98b",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-dd93ba2a-1e2b-466a-bdd7-d1aad9855bd4": [
+    {
+      "id": "variant-dd93ba2a-1e2b-466a-bdd7-d1aad9855bd4:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-dd93ba2a-1e2b-466a-bdd7-d1aad9855bd4:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-dd93ba2a-1e2b-466a-bdd7-d1aad9855bd4:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-dd93ba2a-1e2b-466a-bdd7-d1aad9855bd4:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#69b8ff",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-dd93ba2a-1e2b-466a-bdd7-d1aad9855bd4:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#69b8ff",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-dd93ba2a-1e2b-466a-bdd7-d1aad9855bd4:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#69b8ff",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-dd93ba2a-1e2b-466a-bdd7-d1aad9855bd4:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-dd93ba2a-1e2b-466a-bdd7-d1aad9855bd4:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#69b8ff",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-dd93ba2a-1e2b-466a-bdd7-d1aad9855bd4:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#69b8ff",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-1b856ff7-8e87-41e3-b588-e81352decee7": [
+    {
+      "id": "variant-1b856ff7-8e87-41e3-b588-e81352decee7:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-1b856ff7-8e87-41e3-b588-e81352decee7:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-1b856ff7-8e87-41e3-b588-e81352decee7:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-1b856ff7-8e87-41e3-b588-e81352decee7:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-1b856ff7-8e87-41e3-b588-e81352decee7:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-1b856ff7-8e87-41e3-b588-e81352decee7:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#bd7dff",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-1b856ff7-8e87-41e3-b588-e81352decee7:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-1b856ff7-8e87-41e3-b588-e81352decee7:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-1b856ff7-8e87-41e3-b588-e81352decee7:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#bd7dff",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-6467444b-6f05-4dce-9502-cf47a4901d95": [
+    {
+      "id": "variant-6467444b-6f05-4dce-9502-cf47a4901d95:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#ff6b6b",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-6467444b-6f05-4dce-9502-cf47a4901d95:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#ff6b6b",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-6467444b-6f05-4dce-9502-cf47a4901d95:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#ff6b6b",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-6467444b-6f05-4dce-9502-cf47a4901d95:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#ff6b6b",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-6467444b-6f05-4dce-9502-cf47a4901d95:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#ff6b6b",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-6467444b-6f05-4dce-9502-cf47a4901d95:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#ff6b6b",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-6467444b-6f05-4dce-9502-cf47a4901d95:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#ff6b6b",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-6467444b-6f05-4dce-9502-cf47a4901d95:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#ff6b6b",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-6467444b-6f05-4dce-9502-cf47a4901d95:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#ff6b6b",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-454b7cc5-399c-4914-9c85-de676b152c08": [
+    {
+      "id": "variant-454b7cc5-399c-4914-9c85-de676b152c08:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-454b7cc5-399c-4914-9c85-de676b152c08:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-454b7cc5-399c-4914-9c85-de676b152c08:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-454b7cc5-399c-4914-9c85-de676b152c08:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#71d98b",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-454b7cc5-399c-4914-9c85-de676b152c08:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#71d98b",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-454b7cc5-399c-4914-9c85-de676b152c08:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#71d98b",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-454b7cc5-399c-4914-9c85-de676b152c08:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-454b7cc5-399c-4914-9c85-de676b152c08:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#71d98b",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-454b7cc5-399c-4914-9c85-de676b152c08:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#71d98b",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-36c7e559-9041-468b-bd13-065d8536c358": [
+    {
+      "id": "variant-36c7e559-9041-468b-bd13-065d8536c358:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-36c7e559-9041-468b-bd13-065d8536c358:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-36c7e559-9041-468b-bd13-065d8536c358:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-36c7e559-9041-468b-bd13-065d8536c358:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-36c7e559-9041-468b-bd13-065d8536c358:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-36c7e559-9041-468b-bd13-065d8536c358:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#bd7dff",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-36c7e559-9041-468b-bd13-065d8536c358:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-36c7e559-9041-468b-bd13-065d8536c358:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-36c7e559-9041-468b-bd13-065d8536c358:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#bd7dff",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-8c855622-779d-47b0-a63e-ef6c15fdceb5": [
+    {
+      "id": "variant-8c855622-779d-47b0-a63e-ef6c15fdceb5:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-8c855622-779d-47b0-a63e-ef6c15fdceb5:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-8c855622-779d-47b0-a63e-ef6c15fdceb5:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-8c855622-779d-47b0-a63e-ef6c15fdceb5:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#69b8ff",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-8c855622-779d-47b0-a63e-ef6c15fdceb5:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#69b8ff",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-8c855622-779d-47b0-a63e-ef6c15fdceb5:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#69b8ff",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-8c855622-779d-47b0-a63e-ef6c15fdceb5:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-8c855622-779d-47b0-a63e-ef6c15fdceb5:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#69b8ff",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-8c855622-779d-47b0-a63e-ef6c15fdceb5:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#69b8ff",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-5830217d-dbfc-4bca-a8cd-e70d30deecdf": [
+    {
+      "id": "variant-5830217d-dbfc-4bca-a8cd-e70d30deecdf:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-5830217d-dbfc-4bca-a8cd-e70d30deecdf:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-5830217d-dbfc-4bca-a8cd-e70d30deecdf:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-5830217d-dbfc-4bca-a8cd-e70d30deecdf:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-5830217d-dbfc-4bca-a8cd-e70d30deecdf:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-5830217d-dbfc-4bca-a8cd-e70d30deecdf:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#bd7dff",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-5830217d-dbfc-4bca-a8cd-e70d30deecdf:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-5830217d-dbfc-4bca-a8cd-e70d30deecdf:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-5830217d-dbfc-4bca-a8cd-e70d30deecdf:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#bd7dff",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-c7d7d8cf-20f3-4fc8-89c0-e3aaade02701": [
+    {
+      "id": "variant-c7d7d8cf-20f3-4fc8-89c0-e3aaade02701:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-c7d7d8cf-20f3-4fc8-89c0-e3aaade02701:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-c7d7d8cf-20f3-4fc8-89c0-e3aaade02701:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-c7d7d8cf-20f3-4fc8-89c0-e3aaade02701:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-c7d7d8cf-20f3-4fc8-89c0-e3aaade02701:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-c7d7d8cf-20f3-4fc8-89c0-e3aaade02701:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#bd7dff",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-c7d7d8cf-20f3-4fc8-89c0-e3aaade02701:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-c7d7d8cf-20f3-4fc8-89c0-e3aaade02701:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-c7d7d8cf-20f3-4fc8-89c0-e3aaade02701:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#bd7dff",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-96c2b853-1ac4-4dab-ad29-57cdd2898a95": [
+    {
+      "id": "variant-96c2b853-1ac4-4dab-ad29-57cdd2898a95:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-96c2b853-1ac4-4dab-ad29-57cdd2898a95:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-96c2b853-1ac4-4dab-ad29-57cdd2898a95:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-96c2b853-1ac4-4dab-ad29-57cdd2898a95:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-96c2b853-1ac4-4dab-ad29-57cdd2898a95:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-96c2b853-1ac4-4dab-ad29-57cdd2898a95:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#bd7dff",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-96c2b853-1ac4-4dab-ad29-57cdd2898a95:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-96c2b853-1ac4-4dab-ad29-57cdd2898a95:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-96c2b853-1ac4-4dab-ad29-57cdd2898a95:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#bd7dff",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-23802c72-93af-4082-9ee5-727ef69a8b2e": [
+    {
+      "id": "variant-23802c72-93af-4082-9ee5-727ef69a8b2e:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#ff6b6b",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-23802c72-93af-4082-9ee5-727ef69a8b2e:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#ff6b6b",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-23802c72-93af-4082-9ee5-727ef69a8b2e:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#ff6b6b",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-23802c72-93af-4082-9ee5-727ef69a8b2e:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#ff6b6b",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-23802c72-93af-4082-9ee5-727ef69a8b2e:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#ff6b6b",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-23802c72-93af-4082-9ee5-727ef69a8b2e:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#ff6b6b",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-23802c72-93af-4082-9ee5-727ef69a8b2e:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#ff6b6b",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-23802c72-93af-4082-9ee5-727ef69a8b2e:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#ff6b6b",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-23802c72-93af-4082-9ee5-727ef69a8b2e:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#ff6b6b",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-555eb521-84fd-417a-b440-4324698dabf0": [
+    {
+      "id": "variant-555eb521-84fd-417a-b440-4324698dabf0:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-555eb521-84fd-417a-b440-4324698dabf0:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-555eb521-84fd-417a-b440-4324698dabf0:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-555eb521-84fd-417a-b440-4324698dabf0:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#69b8ff",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-555eb521-84fd-417a-b440-4324698dabf0:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#69b8ff",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-555eb521-84fd-417a-b440-4324698dabf0:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#69b8ff",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-555eb521-84fd-417a-b440-4324698dabf0:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#69b8ff",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-555eb521-84fd-417a-b440-4324698dabf0:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#69b8ff",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-555eb521-84fd-417a-b440-4324698dabf0:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#69b8ff",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-4b86c276-d9e7-4f0c-a299-037f34742551": [
+    {
+      "id": "variant-4b86c276-d9e7-4f0c-a299-037f34742551:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-4b86c276-d9e7-4f0c-a299-037f34742551:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-4b86c276-d9e7-4f0c-a299-037f34742551:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-4b86c276-d9e7-4f0c-a299-037f34742551:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-4b86c276-d9e7-4f0c-a299-037f34742551:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-4b86c276-d9e7-4f0c-a299-037f34742551:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#bd7dff",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-4b86c276-d9e7-4f0c-a299-037f34742551:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#bd7dff",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-4b86c276-d9e7-4f0c-a299-037f34742551:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#bd7dff",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-4b86c276-d9e7-4f0c-a299-037f34742551:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#bd7dff",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
+  ],
+  "variant-a7d1caa8-8a2b-49f9-81c0-5bef3e150e44": [
+    {
+      "id": "variant-a7d1caa8-8a2b-49f9-81c0-5bef3e150e44:1",
+      "name": "Quick Strike",
+      "category": "attack",
+      "level": 1,
+      "power": 0.9,
+      "cooldown": 0,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 1
+      }
+    },
+    {
+      "id": "variant-a7d1caa8-8a2b-49f9-81c0-5bef3e150e44:2",
+      "name": "Focused Blow",
+      "category": "attack",
+      "level": 1,
+      "power": 1.2,
+      "cooldown": 1,
+      "kind": "physical",
+      "visual": {
+        "style": "dash",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 2
+      }
+    },
+    {
+      "id": "variant-a7d1caa8-8a2b-49f9-81c0-5bef3e150e44:3",
+      "name": "Signature Assault",
+      "category": "attack",
+      "level": 1,
+      "power": 1.5,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "burst",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 3
+      }
+    },
+    {
+      "id": "variant-a7d1caa8-8a2b-49f9-81c0-5bef3e150e44:4",
+      "name": "Rising Force",
+      "category": "attack",
+      "level": 12,
+      "power": 1.65,
+      "cooldown": 2,
+      "kind": "physical",
+      "visual": {
+        "style": "wave",
+        "color": "#71d98b",
+        "intensity": 2,
+        "variant": 4
+      }
+    },
+    {
+      "id": "variant-a7d1caa8-8a2b-49f9-81c0-5bef3e150e44:5",
+      "name": "Finishing Strike",
+      "category": "attack",
+      "level": 30,
+      "power": 1.85,
+      "cooldown": 3,
+      "kind": "physical",
+      "visual": {
+        "style": "slash",
+        "color": "#71d98b",
+        "intensity": 2,
+        "variant": 5
+      }
+    },
+    {
+      "id": "variant-a7d1caa8-8a2b-49f9-81c0-5bef3e150e44:6",
+      "name": "Limit Break",
+      "category": "ultimate",
+      "level": 20,
+      "power": 2.6,
+      "cooldown": 5,
+      "kind": "physical",
+      "visual": {
+        "style": "beam",
+        "color": "#71d98b",
+        "intensity": 3,
+        "variant": 6
+      }
+    },
+    {
+      "id": "variant-a7d1caa8-8a2b-49f9-81c0-5bef3e150e44:7",
+      "name": "Recover",
+      "category": "healing",
+      "level": 1,
+      "heal": 0.18,
+      "cooldown": 3,
+      "visual": {
+        "style": "heal",
+        "color": "#71d98b",
+        "intensity": 1,
+        "variant": 7
+      }
+    },
+    {
+      "id": "variant-a7d1caa8-8a2b-49f9-81c0-5bef3e150e44:8",
+      "name": "Second Wind",
+      "category": "healing",
+      "level": 40,
+      "heal": 0.3,
+      "cooldown": 4,
+      "visual": {
+        "style": "heal",
+        "color": "#71d98b",
+        "intensity": 2,
+        "variant": 8
+      }
+    },
+    {
+      "id": "variant-a7d1caa8-8a2b-49f9-81c0-5bef3e150e44:9",
+      "name": "Mastery Strike",
+      "category": "attack",
+      "level": 80,
+      "power": 2.1,
+      "cooldown": 4,
+      "kind": "physical",
+      "visual": {
+        "style": "barrage",
+        "color": "#71d98b",
+        "intensity": 3,
+        "variant": 9
+      }
+    }
   ]
 }

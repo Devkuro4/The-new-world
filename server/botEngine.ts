@@ -890,6 +890,81 @@ async function getYouTubeMeta(url: string): Promise<{ title: string; thumbnail?:
 
 const MAX_PLAY_SECONDS = Number(process.env.PLAY_MAX_SECONDS) || 900; // 15 min default
 const MAX_PLAY_BYTES = 40 * 1024 * 1024;
+const PLAY_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const PLAY_CACHE_MAX_BYTES = 250 * 1024 * 1024;
+const playDownloads = new Map<string, Promise<DownloadResult>>();
+
+function playCacheDir(): string {
+  return path.join(process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : os.tmpdir(), 'play-cache');
+}
+
+function prunePlayCache(): void {
+  const dir = playCacheDir();
+  if (!fs.existsSync(dir)) return;
+  const now = Date.now();
+  const files = fs.readdirSync(dir).map(name => {
+    const full = path.join(dir, name);
+    try { return { full, stat: fs.statSync(full) }; } catch { return null; }
+  }).filter((entry): entry is { full: string; stat: fs.Stats } => Boolean(entry?.stat.isFile()));
+  for (const entry of files) {
+    if (now - entry.stat.mtimeMs > PLAY_CACHE_TTL_MS) fs.rmSync(entry.full, { force: true });
+  }
+  const current = files.filter(entry => fs.existsSync(entry.full)).sort((a, b) => a.stat.mtimeMs - b.stat.mtimeMs);
+  let total = current.reduce((sum, entry) => sum + entry.stat.size, 0);
+  for (const entry of current) {
+    if (total <= PLAY_CACHE_MAX_BYTES) break;
+    fs.rmSync(entry.full, { force: true });
+    total -= entry.stat.size;
+  }
+}
+
+function cachedAudioCopy(url: string): string | null {
+  const dir = playCacheDir();
+  if (!fs.existsSync(dir)) return null;
+  const key = crypto.createHash('sha256').update(url).digest('hex');
+  const cached = fs.readdirSync(dir).find(name => name.startsWith(`${key}.`));
+  if (!cached) return null;
+  const source = path.join(dir, cached);
+  const stat = fs.statSync(source);
+  if (Date.now() - stat.mtimeMs > PLAY_CACHE_TTL_MS || stat.size <= 0 || stat.size > MAX_PLAY_BYTES) {
+    fs.rmSync(source, { force: true });
+    return null;
+  }
+  const delivery = path.join(os.tmpdir(), `play-${Date.now()}-${Math.random().toString(36).slice(2)}${path.extname(cached)}`);
+  fs.copyFileSync(source, delivery);
+  fs.utimesSync(source, new Date(), new Date());
+  return delivery;
+}
+
+async function getPlayableAudio(url: string, options?: { bin?: string; soundCloud?: boolean }): Promise<DownloadResult> {
+  const cached = cachedAudioCopy(url);
+  if (cached) return { path: cached };
+  const existing = playDownloads.get(url);
+  if (existing) {
+    await existing;
+    const shared = cachedAudioCopy(url);
+    return shared ? { path: shared } : { reason: 'The shared audio download did not complete.' };
+  }
+  const task = (async (): Promise<DownloadResult> => {
+    const result = options?.soundCloud && options.bin
+      ? await runYtDlpOnce(options.bin, url, 'audio', ['--ignore-config'], false, 60_000, false)
+      : await downloadWithYtDlpDetailed(url, 'audio');
+    if (!result.path) return result;
+    try {
+      const dir = playCacheDir();
+      fs.mkdirSync(dir, { recursive: true });
+      const key = crypto.createHash('sha256').update(url).digest('hex');
+      const target = path.join(dir, `${key}${path.extname(result.path) || '.m4a'}`);
+      fs.copyFileSync(result.path, target);
+      prunePlayCache();
+    } catch (err) {
+      console.warn(`[play-cache] could not cache audio: ${err instanceof Error ? err.message : err}`);
+    }
+    return result;
+  })();
+  playDownloads.set(url, task);
+  try { return await task; } finally { playDownloads.delete(url); }
+}
 
 /** Finds yt-dlp, or downloads the standalone Linux binary on first use (no build-step setup needed). */
 let ytDlpReady: Promise<string> | null = null;
@@ -966,6 +1041,7 @@ async function searchSoundCloud(bin: string, query: string): Promise<SoundCloudT
 
 export function warmUpYtDlp(): void {
   getCookiesFile();
+  prunePlayCache();
   console.log(`[yt-dlp] cookies: ${cookiesStatus}`);
   ensureYtDlp().catch((err) => console.warn(`[yt-dlp] warm-up failed: ${err instanceof Error ? err.message : err}`));
 }
@@ -4016,27 +4092,6 @@ async function executeBuiltInCommand(
       return { text: `Usage: *${p}play <song title>*\nExample: *${p}play Gurenge LiSA*`, handler: 'Music Search', status: 'error' };
     }
     try {
-      const bin = await ensureYtDlp().catch(() => null);
-      const soundCloud = bin ? await searchSoundCloud(bin, argStr.slice(0, 200)) : null;
-      if (bin && soundCloud) {
-        const sendAudio = source === 'baileys' && soundCloud.seconds <= MAX_PLAY_SECONDS;
-        const audio = sendAudio
-          ? await runYtDlpOnce(bin, soundCloud.url, 'audio', ['--ignore-config'], false, 25_000, false)
-          : undefined;
-        if (!sendAudio || audio?.path) {
-          const note = soundCloud.seconds > MAX_PLAY_SECONDS
-            ? `\nToo long to send as audio (limit ${Math.round(MAX_PLAY_SECONDS / 60)} min).`
-            : '';
-          const caption = `🎵 *${soundCloud.title}* · SoundCloud\n🔗 ${soundCloud.url}${note}`;
-          return {
-            text: caption, imageUrl: soundCloud.thumbnail, imageCaption: caption,
-            cardLink: soundCloud.url, pendingMedia: audio ? Promise.resolve(audio) : undefined,
-            pendingKind: 'audio', pendingLink: soundCloud.url,
-            handler: 'SoundCloud Search',
-          };
-        }
-      }
-
       let video: YtResult | null = null;
       try {
         video = await searchYouTube(argStr);
@@ -4048,10 +4103,10 @@ async function executeBuiltInCommand(
         // YouTube unreachable or no result: fall back to an iTunes preview so the command still works.
         const track = await searchSong(argStr).catch(() => null);
         if (!track) {
-          return { text: `🎵 No results for *${argStr}* on SoundCloud or YouTube. Try adding the artist name.`, handler: 'YouTube Search', status: 'error' };
+          return { text: `🎵 No YouTube results for *${argStr}*. Try adding the artist name.`, handler: 'YouTube Search', status: 'error' };
         }
         return {
-          text: `*🎵 ${track.title}*\nArtist: *${track.artist}*\nAlbum: ${track.album} · ${track.year}\n\n_SoundCloud and YouTube had no playable result. This is a 30-second preview._${track.link ? `\n🔗 ${track.link}` : ''}`,
+          text: `*🎵 ${track.title}*\nArtist: *${track.artist}*\nAlbum: ${track.album} · ${track.year}\n\n_YouTube had no playable result. This is a 30-second preview._${track.link ? `\n🔗 ${track.link}` : ''}`,
           imageUrl: track.artwork,
           imageCaption: `🎵 ${track.title} — ${track.artist}`,
           audioUrl: track.previewUrl,
@@ -4067,7 +4122,7 @@ async function executeBuiltInCommand(
       } else if (video.seconds > MAX_PLAY_SECONDS) {
         note = `\n\n⏱️ Too long to send as audio (limit ${Math.round(MAX_PLAY_SECONDS / 60)} min). Open the link to listen.`;
       } else {
-        pending = downloadWithYtDlpDetailed(video.url, 'audio');
+        pending = getPlayableAudio(video.url);
       }
 
       return {
