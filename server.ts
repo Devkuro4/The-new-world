@@ -7,7 +7,6 @@ import JSZip from 'jszip';
 import { cloudEnabled, flushBotSnapshot } from './server/supabaseStore.ts';
 import express, { type Request, type Response } from 'express';
 import {
-  autoResumeBaileysIfSaved,
   disconnectBaileysSession,
   getBaileysStatus,
   refreshBaileysGroups,
@@ -25,6 +24,7 @@ import { hasGroqKey } from './server/groqClient.ts';
 import { ASSET_DIR, getThumbImageUrl, resolveThumbKey } from './server/assets.ts';
 import { loadCardArtwork } from './server/cardBattleArtwork.ts';
 import { renderProfileCardBuffer } from './server/profileRenderer.ts';
+import { getRuntimeStatus, startRuntimeControl, switchRuntime } from './server/instanceControl.ts';
 import type { AnimeCard, BotCommandDef, CommandRole } from './src/shared/botSchema.ts';
 
 const nodeRequire = createRequire(import.meta.url);
@@ -163,11 +163,18 @@ async function startServer() {
   process.once('SIGTERM', () => { void flushBotSnapshot().finally(() => process.exit(0)); });
   // ── HEALTH & STATE API ──
   app.get('/api/health', (_req: Request, res: Response) => {
+    const runtime = getRuntimeStatus();
     res.json({
       ok: true,
       bot: botState.config.botName,
       community: botState.config.bannerTitle,
       baileysStatus: getBaileysStatus().status,
+      runtime: {
+        instanceId: runtime.instanceId,
+        instanceLabel: runtime.instanceLabel,
+        isActive: runtime.isActive,
+        phase: runtime.phase,
+      },
     });
   });
 
@@ -183,7 +190,21 @@ async function startServer() {
       stats: botState.stats,
       secrets: getWhatsAppConfigStatus(),
       baileys: getBaileysStatus(),
+      runtime: getRuntimeStatus(),
     });
+  });
+
+  app.get('/api/runtime/status', (_req: Request, res: Response) => {
+    res.json(getRuntimeStatus());
+  });
+
+  app.post('/api/runtime/switch', async (req: Request, res: Response) => {
+    try {
+      const targetInstance = String(req.body?.targetInstance || '');
+      res.json(await switchRuntime(targetInstance));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Server switch failed.', ...getRuntimeStatus() });
+    }
   });
 
   app.put('/api/config', (req: Request, res: Response) => {
@@ -682,6 +703,10 @@ async function startServer() {
 
   app.post('/api/baileys/pair', async (req: Request, res: Response) => {
     try {
+      if (!getRuntimeStatus().isActive) {
+        res.status(409).json({ error: 'This server is on standby. Make it active before pairing WhatsApp.', ...getBaileysStatus() });
+        return;
+      }
       const body = req.body as { phoneNumber?: string; customCode?: string };
       const snapshot = await requestPairingForNumber(String(body.phoneNumber || ''), body.customCode);
       res.json(snapshot);
@@ -692,6 +717,10 @@ async function startServer() {
   });
 
   app.post('/api/baileys/disconnect', async (_req: Request, res: Response) => {
+    if (!getRuntimeStatus().isActive) {
+      res.status(409).json({ error: 'This server is on standby. Switch to the active server before disconnecting WhatsApp.', ...getBaileysStatus() });
+      return;
+    }
     const snapshot = await disconnectBaileysSession();
     res.json(snapshot);
   });
@@ -757,7 +786,7 @@ async function startServer() {
 
   app.listen(port, '0.0.0.0', () => {
     console.log(`The new world Studio (Pieck Bot) running on http://0.0.0.0:${port}`);
-    autoResumeBaileysIfSaved().catch(err => console.error('WhatsApp restore failed', err));
+    startRuntimeControl().catch(err => console.error('Runtime control failed', err));
     warmUpYtDlp(); // install/check yt-dlp at boot so the first .play isn't slow
   });
 }
