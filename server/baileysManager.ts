@@ -1070,6 +1070,31 @@ export async function disconnectBaileysSession(): Promise<BaileysStatusSnapshot>
   return getBaileysStatus();
 }
 
+/**
+ * Stop this process' WhatsApp socket without logging the phone out or deleting
+ * the shared credentials. This is used when another Render instance becomes
+ * active.
+ */
+export async function pauseBaileysForStandby(): Promise<BaileysStatusSnapshot> {
+  manualDisconnect = true;
+  clearReconnectTimer();
+  const sock = activeSock;
+  activeSock = null;
+  if (sock) {
+    try {
+      sock.end(undefined);
+    } catch {
+      // The socket may already have been closed by Render/WhatsApp.
+    }
+  }
+  status = 'disconnected';
+  pairingCode = null;
+  pairingPhone = null;
+  connectedUser = null;
+  lastError = null;
+  return getBaileysStatus();
+}
+
 export async function refreshBaileysGroups(): Promise<BaileysGroupSummary[]> {
   if (activeSock && status === 'connected') {
     return refreshGroupsList(activeSock);
