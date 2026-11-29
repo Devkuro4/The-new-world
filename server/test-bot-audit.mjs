@@ -187,10 +187,11 @@ try {
   assert.equal(findCommand('auction'),undefined);
   assert.equal(findCommand('col'),undefined);
   assert.equal(findCommand('startbattle'),undefined);
-  const registeredCardCommands=['cb','starter','cards','catalog','ss','ci','card','deck','swap','t2col','wild','claim','pvp','tower','exped','move','switch','desperate','pass','forfeit','heal','cardshop','openpack','openspack','bag','merge','learn','cmi','effects'];
+  const registeredCardCommands=['cb','starter','cards','catalog','ss','ci','card','deck','swap','t2col','wild','claim','pvp','tower','exped','move','switch','desperate','pass','forfeit','heal','cardshop','cardpack','openpack','openspack','bag','merge','learn','cmi','effects'];
   assert.ok(registeredCardCommands.every(name=>findCommand(name)?.name===name));
   assert.equal(new Set(botState.commands.map(command=>command.name)).size,botState.commands.length);
   assert.equal(findCommand('cardshop').name,'cardshop');
+  assert.equal(findCommand('cardpack').name,'cardpack');
   assert.equal(findCommand('shop').name,'shop');
   assert.equal(findCommand('use').name,'use');
   await command('.starter',{senderId:playerB,senderName:'Audit Bob'});
@@ -199,7 +200,10 @@ try {
   assert.match(colRes.text,/^\*YOUR COLLECTION\*\n4 Cards · Page 1\/1\n\n01\./);
   assert.ok(!colRes.text.includes('Credits'));
   assert.ok(!colRes.text.includes('⚔'));
-  assert.match((await command('.cardshop')).text,/^\*CARD SHOP\*\nCredits: 250/);
+  assert.match((await command('.cardshop')).text,/^🛒 \*CARD SHOP\*\n\n💳 Credits: 250/);
+  assert.match((await command('.cardshop 1')).text,/Mini Universal Pack/);
+  assert.match((await command('.cardshop 2')).text,/🧪 \*CONSUMABLES\*/);
+  assert.match((await command('.cardpack info')).text,/🎴 \*CARD PACK INFORMATION\*/);
   assert.match((await command('.deck 1')).text,/Equipped moves/);
   assert.match((await command('.swap 1 2')).text,/Swapped Deck slot 1/);
   assert.match((await command('.t2col 1 3')).text,/Swapped Deck slot 1/);
@@ -310,8 +314,97 @@ try {
   assert.equal((await command('.chess nonsense')).status,'error');
   assert.equal(profile().xp,chessXp);
 
-  const playSource = 'https://soundcloud.com/test-artist/audit-song';
+  // Upgraded General, Economy, Games, Gamble, Fun & Admin commands
+  assert.match((await command('.ping')).text,/PONG/i);
+  assert.match((await command('.uptime')).text,/Latency/i);
+  assert.match((await command('.stats')).text,/Registered Players/i);
+  assert.match((await command('.mycds')).text,/COOLDOWNS/i);
+  assert.match((await command('.cds')).text,/Daily/i);
+
+  profile().wallet = 1000;
+  profile().bank = 0;
+  await command('.dep 50%');
+  assert.equal(profile().wallet,500);
+  assert.equal(profile().bank,500);
+  await command('.wd 50%');
+  assert.equal(profile().wallet,750);
+  assert.equal(profile().bank,250);
+
+  const beforeBeg = profile().wallet;
+  await command('.beg');
+  assert.ok(profile().wallet >= beforeBeg);
+  assert.equal((await command('.beg')).status,'blocked');
+  await command('.dig');
+  assert.equal((await command('.dig')).status,'blocked');
+  const beforeWeekly = profile().wallet;
+  await command('.weekly');
+  assert.ok(profile().wallet > beforeWeekly);
+  assert.equal((await command('.weekly')).status,'blocked');
+  const beforeMonthly = profile().wallet;
+  await command('.monthly');
+  assert.ok(profile().wallet > beforeMonthly);
+  assert.equal((await command('.monthly')).status,'blocked');
+  profile().lastDaily = Date.now() - (21 * 60 * 60_000);
+  profile().dailyStreak = 2;
+  await command('.daily');
+  assert.equal(profile().dailyStreak,3);
+
+  assert.match((await command('.topmoney')).text,/TOP WALLET/i);
+  assert.match((await command('.topbank')).text,/TOP BANK/i);
+  assert.match((await command('.xp')).text,/Global Rank/i);
+
+  profile().wallet = 5000;
+  assert.equal((await command('.highlow 100 invalid')).status,'error');
+  const hlRes = await command('.highlow 100 high');
+  assert.match(hlRes.text,/HIGH-LOW/i);
+  const crashRes = await command('.crash 100');
+  assert.match(crashRes.text,/GOLD CRASH/i);
+
+  await command('.hangman');
+  const hmWord = botState.activeHangman[playerA].word;
+  const hmWin = await command(`.hangman ${hmWord}`);
+  assert.match(hmWin.text,/Hangman Won/i);
+  assert.equal(botState.activeHangman[playerA],undefined);
+
+  await command('.riddle');
+  const riddleScope = 'group:123@g.us';
+  const riddleAns = botState.activeRiddles[riddleScope].a;
+  assert.match((await command(`.riddle ${riddleAns}`)).text,/Correct/i);
+  assert.equal(botState.activeRiddles[riddleScope],undefined);
+
+  await command('.mathquiz');
+  const mathAns = botState.activeMathQuizzes[riddleScope].a;
+  assert.match((await command(`.math ${mathAns}`)).text,/Correct/i);
+  assert.equal(botState.activeMathQuizzes[riddleScope],undefined);
+
+  await command('.gn');
+  const secretNum = botState.activeGuessNumber[playerA].number;
+  assert.match((await command(`.gn ${secretNum}`)).text,/Spot on/i);
+  assert.equal(botState.activeGuessNumber[playerA],undefined);
+
+  assert.equal((await command('.8ball')).status,'error');
+  assert.match((await command('.8ball Will I win?')).text,/Will I win\?/);
+  assert.ok((await command('.joke')).text.length > 0);
+  assert.ok((await command('.quote')).text.length > 0);
+  assert.ok((await command('.fact')).text.length > 0);
+  assert.match((await command('.rate Pieck')).text,/\/100/);
+  assert.match((await command('.compliment @900',{targetAccountIds:target})).text,/Audit Bob/);
+  assert.equal((await command('.rps lizard')).status,'error');
+  assert.match((await command('.rps rock')).text,/Rock, Paper, Scissors/i);
+  assert.equal((await command('.pick onlyone')).status,'error');
+  assert.match((await command('.pick Ramen | Sushi')).text,/Ramen|Sushi/);
+
+  assert.match((await command('.warnings @900',{senderRole:'admin',targetAccountIds:target})).text,/0 \/ 3/);
+  await command('.warn @900',{senderRole:'admin',targetAccountIds:target});
+  await command('.warn @900',{senderRole:'admin',targetAccountIds:target});
+  const thirdWarn = await command('.warn @900',{senderRole:'admin',targetAccountIds:target});
+  assert.match(thirdWarn.text,/3\/3 warnings reached/);
+  await command('.clearwarns @900',{senderRole:'admin',targetAccountIds:target});
+  assert.equal(botState.players[playerB].warnings,0);
+
   const youtubeSource = 'https://www.youtube.com/watch?v=audit123';
+  const playCache = join(scratch, 'play-cache');
+  rmSync(playCache,{recursive:true,force:true});
   const ytFixture = {
     contents: { twoColumnSearchResultsRenderer: { primaryContents: { sectionListRenderer: {
       contents: [{ itemSectionRenderer: { contents: [{ videoRenderer: {
@@ -319,11 +412,9 @@ try {
       } }] } }],
     } } } },
   };
-  const soundCloudEntry = { title: 'Audit Song', uploader: 'Beyoncé', webpage_url: playSource, duration: 180 };
   const originalFetch = globalThis.fetch;
   let youtubeRequests = 0;
-  let soundCloudResponse = JSON.stringify({ entries:[{ ...soundCloudEntry, title:'Unrelated upload' }, soundCloudEntry] });
-  let soundCloudAudio = true;
+  let youtubeDownloads = 0;
   globalThis.fetch = async (url) => {
     if (!String(url).startsWith('https://www.youtube.com/youtubei/')) throw Error('Unexpected playback fixture request');
     youtubeRequests++;
@@ -331,33 +422,32 @@ try {
   };
   globalThis.auditExecFile = (_bin, args, _options, callback) => {
     if (args.includes('--version')) return callback(null,'fixture','');
-    if (args.at(-1).startsWith('scsearch5:')) return callback(null,soundCloudResponse,'');
-    if (args.at(-1) === playSource && soundCloudAudio) {
-      assert.ok(!args.includes('--cookies'));
-      const output = args[args.indexOf('-o')+1].replace('%(ext)s','mp3');
+    if (args.at(-1) === youtubeSource) {
+      youtubeDownloads++;
+      const output = args[args.indexOf('-o')+1].replace('%(ext)s','m4a');
       writeFileSync(output,'fixture audio');
     }
     callback(null,'','');
   };
   try {
     const match = await command('.play audit song Beyonce');
-    assert.equal(match.handler,'SoundCloud Search');
-    assert.equal(match.cardLink,playSource);
-    assert.equal(youtubeRequests,0);
+    assert.equal(match.handler,'YouTube Search');
+    assert.equal(match.cardLink,youtubeSource);
+    assert.equal(youtubeRequests,1);
     const audio = await match.pendingMedia;
     assert.ok(audio.path);
     rmSync(audio.path);
-    soundCloudAudio = false;
-    const unavailable = await command('.play audit song Beyonce');
-    assert.equal(unavailable.cardLink,youtubeSource);
-    await unavailable.pendingMedia;
-    assert.equal(youtubeRequests,1);
-    soundCloudResponse = JSON.stringify({ entries:[{ ...soundCloudEntry, title:'Different recording' }] });
+    const cached = await command('.play audit song Beyonce');
+    assert.equal(cached.cardLink,youtubeSource);
+    const cachedAudio = await cached.pendingMedia;
+    assert.ok(cachedAudio.path);
+    rmSync(cachedAudio.path);
+    assert.equal(youtubeDownloads,1);
     assert.equal((await command('.play audit song',{source:'simulator'})).handler,'YouTube Search');
-    soundCloudResponse = 'temporary provider error';
     assert.equal((await command('.play audit song',{source:'simulator'})).cardLink,youtubeSource);
-    assert.equal(youtubeRequests,3);
+    assert.equal(youtubeRequests,4);
   } finally {
+    rmSync(playCache,{recursive:true,force:true});
     globalThis.fetch = originalFetch;
     delete globalThis.auditExecFile;
   }

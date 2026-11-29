@@ -31,6 +31,21 @@ interface SecretsStatus {
   appSecretConfigured: boolean;
 }
 
+interface RuntimeStatus {
+  configured: boolean;
+  instanceId: string;
+  instanceLabel: string;
+  peerInstanceId: string | null;
+  peerInstanceLabel: string | null;
+  peerBaseUrl: string | null;
+  activeInstance: string | null;
+  targetInstance: string | null;
+  phase: 'active' | 'switching';
+  isActive: boolean;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+}
+
 interface StateApiResponse {
   config: BotConfig;
   groupSettings: GroupSettings;
@@ -47,6 +62,7 @@ interface StateApiResponse {
   };
   secrets: SecretsStatus;
   baileys: BaileysStatusSnapshot;
+  runtime: RuntimeStatus;
 }
 
 function nowStamp(): string {
@@ -112,6 +128,9 @@ export default function App() {
     hasSavedSession: false,
     groups: [],
   });
+  const [runtime, setRuntime] = useState<RuntimeStatus | null>(null);
+  const [switchingServer, setSwitchingServer] = useState(false);
+  const [switchError, setSwitchError] = useState('');
 
   const [senderRole, setSenderRole] = useState<CommandRole>('owner');
   const [chatMode, setChatMode] = useState<'group' | 'dm'>('group');
@@ -131,6 +150,7 @@ export default function App() {
       setStats(data.stats);
       setSecrets(data.secrets);
       if (data.baileys) setBaileys(data.baileys);
+      if (data.runtime) setRuntime(data.runtime);
     } finally {
       setLoading(false);
     }
@@ -148,6 +168,47 @@ export default function App() {
   useEffect(() => {
     if (authState === 'authenticated') void fetchState();
   }, [authState, fetchState]);
+
+  const runtimeConfigured = Boolean(runtime?.configured);
+  useEffect(() => {
+    if (authState !== 'authenticated' || !runtimeConfigured) return;
+    const poll = async () => {
+      if (document.hidden) return;
+      const res = await fetch('/api/runtime/status').catch(() => null);
+      if (res?.ok) setRuntime(await res.json() as RuntimeStatus);
+    };
+    const timer = window.setInterval(() => { void poll(); }, 20000);
+    const onVisible = () => { if (!document.hidden) void poll(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [authState, runtimeConfigured]);
+
+  const handleSwitchServer = async () => {
+    if (!runtime?.configured) return;
+    const targetInstance = runtime.isActive ? runtime.peerInstanceId : runtime.instanceId;
+    const targetLabel = runtime.isActive ? runtime.peerInstanceLabel : runtime.instanceLabel;
+    if (!targetInstance || !window.confirm(`Switch Pieck to ${targetLabel || targetInstance}? WhatsApp will pause briefly during the handoff.`)) return;
+    setSwitchingServer(true);
+    setSwitchError('');
+    try {
+      const res = await fetch('/api/runtime/switch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetInstance }),
+      });
+      const data = await res.json() as RuntimeStatus & { error?: string };
+      if (!res.ok) throw new Error(data.error || 'Server switch failed.');
+      setRuntime(data);
+      await fetchState();
+    } catch (error) {
+      setSwitchError(error instanceof Error ? error.message : 'Server switch failed.');
+    } finally {
+      setSwitchingServer(false);
+    }
+  };
 
   const handleLogin = async (event: FormEvent) => {
     event.preventDefault();
@@ -415,6 +476,43 @@ export default function App() {
 
       {/* Main Split Workspace */}
       <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
+        {runtime && (
+          <div className={`mb-5 flex flex-col gap-3 rounded-xl border px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${
+            runtime.phase === 'switching'
+              ? 'border-violet-200 bg-violet-50'
+              : runtime.isActive
+                ? 'border-emerald-200 bg-emerald-50'
+                : 'border-amber-200 bg-amber-50'
+          }`}>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className={`h-2.5 w-2.5 rounded-full ${runtime.phase === 'switching' ? 'animate-pulse bg-violet-500' : runtime.isActive ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                <p className="text-sm font-semibold text-slate-900">
+                  {runtime.phase === 'switching'
+                    ? `Switching to ${runtime.targetInstance === runtime.instanceId ? runtime.instanceLabel : runtime.peerInstanceLabel || runtime.targetInstance}…`
+                    : `Active server: ${runtime.activeInstance === runtime.instanceId ? runtime.instanceLabel : runtime.peerInstanceLabel || runtime.activeInstance}`}
+                </p>
+              </div>
+              <p className="mt-1 text-xs text-slate-600">
+                You are viewing {runtime.instanceLabel} · {runtime.isActive ? 'running Pieck' : 'standby'}
+              </p>
+              {!runtime.configured && <p className="mt-1 text-xs text-amber-700">Add the failover environment variables on both Render services to enable switching.</p>}
+              {(switchError || runtime.lastError) && <p className="mt-1 text-xs text-rose-600">{switchError || runtime.lastError}</p>}
+            </div>
+            <button
+              type="button"
+              onClick={handleSwitchServer}
+              disabled={!runtime.configured || switchingServer || runtime.phase === 'switching'}
+              className="shrink-0 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {switchingServer
+                ? 'Switching…'
+                : runtime.isActive
+                  ? `Switch to ${runtime.peerInstanceLabel || runtime.peerInstanceId}`
+                  : `Make ${runtime.instanceLabel} active`}
+            </button>
+          </div>
+        )}
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
           {/* Left Configuration & Control Viewport */}
           <section className="lg:col-span-7">

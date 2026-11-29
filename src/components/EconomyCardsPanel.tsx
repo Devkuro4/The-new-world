@@ -172,8 +172,8 @@ export const EconomyCardsPanel: React.FC<EconomyCardsPanelProps> = ({
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
-                {['cb', 'starter', 'cards', 'ss', 'ci', 'deck', 'swap', 't2col', 'wild', 'claim', 'cardshop'].map(command => (
-                  <button key={command} type="button" onClick={() => onRunInSimulator(config.prefix + command)}
+                {['cb', 'starter', 'cards', 'ss', 'ci', 'deck', 'swap', 't2col', 'wild', 'claim', 'cardshop', 'cardpack'].map(command => (
+                  <button key={command} type="button" onClick={() => onRunInSimulator(config.prefix + (command === 'cardpack' ? 'cardpack info' : command))}
                     className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm hover:bg-slate-50">
                     {config.prefix}{command}
                   </button>

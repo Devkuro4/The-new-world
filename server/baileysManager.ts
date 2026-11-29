@@ -19,7 +19,7 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import { botState, handleIncomingMessage, aiReplyThreads, tickCardBattle, findCommand, takeAfkReturn } from './botEngine.ts';
-import { getCommandImageBuffer, resolveLocalAsset } from './assets.ts';
+import { getThumbBufferByKey, resolveLocalAsset } from './assets.ts';
 import type { BotReplyPayload, CommandRole } from '../src/shared/botSchema.ts';
 
 export type BaileysConnectionStatus = 'disconnected' | 'connecting' | 'pairing' | 'connected' | 'error';
@@ -295,13 +295,19 @@ function extractTargetJids(msg: WAMessage): string[] {
 }
 
 async function getGroupMeta(sock: WASocket, groupJid: string): Promise<GroupMetadata | null> {
+  const now = Date.now();
   const cached = groupMetadataCache.get(groupJid);
-  if (cached && Date.now() - cached.fetchedAt < 60_000) {
+  if (cached && now - cached.fetchedAt < 60_000) {
     return cached.meta;
   }
   try {
     const meta = await sock.groupMetadata(groupJid);
-    groupMetadataCache.set(groupJid, { meta, fetchedAt: Date.now() });
+    groupMetadataCache.set(groupJid, { meta, fetchedAt: now });
+    if (groupMetadataCache.size > 50) {
+      for (const [k, v] of groupMetadataCache) {
+        if (now - v.fetchedAt > 10 * 60_000) groupMetadataCache.delete(k);
+      }
+    }
     return meta;
   } catch {
     return null;
@@ -379,7 +385,10 @@ export async function sendBotReply(
   let finalText = reply.text;
   if (reply.buttons && reply.buttons.length > 0 && !finalText.includes('▎↳')) {
     const quickLines = reply.buttons.map((b) => `${b.command} (${b.label})`).join(' · ');
-    finalText = `${finalText}\n▎\n▎↳ ${quickLines}`;
+    const withButtons = `${finalText}\n▎\n▎↳ ${quickLines}`;
+    if (!reply.hideText || withButtons.length <= 1024) {
+      finalText = withButtons;
+    }
   }
 
   let imageSent = false;
@@ -474,7 +483,7 @@ export async function sendBotReply(
       !(mentions && mentions.length > 0) &&
       finalText.length <= 1024;
 
-    const cmdImageBuf = canAttachCommandImage ? getCommandImageBuffer(reply.thumbnail?.thumbKey) : null;
+    const cmdImageBuf = canAttachCommandImage ? getThumbBufferByKey(reply.thumbnail?.thumbKey) : null;
     if (cmdImageBuf) {
       try {
         const imgMsg = await sock.sendMessage(
@@ -706,6 +715,8 @@ async function startSocket(): Promise<WASocket> {
     browser: Browsers.ubuntu('Chrome'),
     markOnlineOnConnect: true,
     generateHighQualityLinkPreview: false,
+    syncFullHistory: false,
+    shouldSyncHistoryMessage: () => false,
   });
 
   activeSock = sock;
@@ -853,6 +864,11 @@ async function startSocket(): Promise<WASocket> {
           const times = (recentMessages.get(key) || []).filter((time) => now - time < 10_000);
           times.push(now);
           recentMessages.set(key, times);
+          if (recentMessages.size > 100) {
+            for (const [k, arr] of recentMessages) {
+              if (!arr.length || now - arr[arr.length - 1] > 30_000) recentMessages.delete(k);
+            }
+          }
           if (times.length > 6) {
             await sendBotReply(sock, remoteJid, msg, {
               text: `Slow down, @${senderNumber}. Anti-spam is active.`,
@@ -1066,6 +1082,31 @@ export async function disconnectBaileysSession(): Promise<BaileysStatusSnapshot>
   pairingPhone = null;
   connectedUser = null;
   cachedGroups = [];
+  lastError = null;
+  return getBaileysStatus();
+}
+
+/**
+ * Stop this process' WhatsApp socket without logging the phone out or deleting
+ * the shared credentials. This is used when another Render instance becomes
+ * active.
+ */
+export async function pauseBaileysForStandby(): Promise<BaileysStatusSnapshot> {
+  manualDisconnect = true;
+  clearReconnectTimer();
+  const sock = activeSock;
+  activeSock = null;
+  if (sock) {
+    try {
+      sock.end(undefined);
+    } catch {
+      // The socket may already have been closed by Render/WhatsApp.
+    }
+  }
+  status = 'disconnected';
+  pairingCode = null;
+  pairingPhone = null;
+  connectedUser = null;
   lastError = null;
   return getBaileysStatus();
 }

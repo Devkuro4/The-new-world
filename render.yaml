@@ -1,9 +1,16 @@
+# yaml-language-server: $schema=https://render.com/schema/render.yaml.json
+#
+# Render Blueprint for a fresh Pieck deployment.
+# Secret values are requested during Blueprint creation and are never stored here.
+
 services:
   - type: web
     name: the-new-world-pieck-bot
     runtime: node
     plan: free
-    buildCommand: npm install --include=dev && npm run build && mkdir -p bin && curl -sL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o bin/yt-dlp && chmod +x bin/yt-dlp && (command -v ffmpeg >/dev/null || (curl -fsSL https://github.com/eugeneware/ffmpeg-static/releases/download/b6.0/ffmpeg-linux-x64 -o bin/ffmpeg && chmod +x bin/ffmpeg))
+    branch: main
+    autoDeployTrigger: commit
+    buildCommand: npm install --include=dev && npm run build && npm prune --omit=dev && mkdir -p bin && ([ -x bin/yt-dlp ] || (curl -sL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o bin/yt-dlp && chmod +x bin/yt-dlp)) && (command -v ffmpeg >/dev/null || [ -x bin/ffmpeg ] || (curl -fsSL https://github.com/eugeneware/ffmpeg-static/releases/download/b6.0/ffmpeg-linux-x64 -o bin/ffmpeg && chmod +x bin/ffmpeg))
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
@@ -11,16 +18,33 @@ services:
         value: production
       - key: NODE_VERSION
         value: 22.22.0
-      - key: GROQ_API_KEY
-        sync: false
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=384
+      - key: PLAY_CACHE_MAX_MB
+        value: "40"
+      - key: PLAY_MAX_MB
+        value: "12"
+      - key: VIDEO_MAX_MB
+        value: "15"
+      - key: PLAY_MAX_SECONDS
+        value: "420"
       - key: YTDLP_PATH
         value: ./bin/yt-dlp
       - key: DATA_DIR
         value: ./data
-
+      - key: GROQ_API_KEY
+        sync: false
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
       - key: ADMIN_PASSWORD
         sync: false
+      - key: INSTANCE_ID
+        sync: false
+      - key: PEER_INSTANCE_ID
+        sync: false
+      - key: PEER_BASE_URL
+        sync: false
+      - key: DEFAULT_ACTIVE_INSTANCE
+        value: server-a

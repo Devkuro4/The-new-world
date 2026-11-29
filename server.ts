@@ -1,13 +1,14 @@
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import 'dotenv/config';
 import JSZip from 'jszip';
 import { cloudEnabled, flushBotSnapshot } from './server/supabaseStore.ts';
 import express, { type Request, type Response } from 'express';
 import {
-  autoResumeBaileysIfSaved,
   disconnectBaileysSession,
   getBaileysStatus,
   refreshBaileysGroups,
@@ -25,6 +26,7 @@ import { hasGroqKey } from './server/groqClient.ts';
 import { ASSET_DIR, getThumbImageUrl, resolveThumbKey } from './server/assets.ts';
 import { loadCardArtwork } from './server/cardBattleArtwork.ts';
 import { renderProfileCardBuffer } from './server/profileRenderer.ts';
+import { getRuntimeStatus, startRuntimeControl, switchRuntime } from './server/instanceControl.ts';
 import type { AnimeCard, BotCommandDef, CommandRole } from './src/shared/botSchema.ts';
 
 const nodeRequire = createRequire(import.meta.url);
@@ -110,7 +112,42 @@ async function startServer() {
   if (cloudEnabled && !adminPassword) throw new Error('ADMIN_PASSWORD is required with cloud storage');
   await restoreCloudState();
   const app = express();
+  app.disable('x-powered-by');
   const port = Number(process.env.PORT) || 3000;
+
+  // Lightweight gzip compression for JSON/HTML/text responses to save Render bandwidth
+  app.use((req, res, next) => {
+    const accept = String(req.headers['accept-encoding'] || '');
+    if (!/\bgzip\b/i.test(accept)) return next();
+    const origSend = res.send.bind(res);
+    res.send = ((body?: unknown) => {
+      if (res.headersSent || res.getHeader('Content-Encoding')) return origSend(body as any);
+      let buf: Buffer | null = null;
+      let contentType = String(res.getHeader('Content-Type') || '');
+      if (Buffer.isBuffer(body)) {
+        buf = body;
+      } else if (typeof body === 'string') {
+        buf = Buffer.from(body);
+        if (!contentType) contentType = 'text/html; charset=utf-8';
+      } else if (body !== undefined && body !== null && typeof body === 'object') {
+        buf = Buffer.from(JSON.stringify(body));
+        if (!contentType) res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        contentType = 'application/json';
+      }
+      const compressible = /json|text\/|javascript|xml|svg/i.test(contentType);
+      if (buf && compressible && buf.length >= 1024) {
+        const gz = zlib.gzipSync(buf, { level: 6 });
+        if (gz.length < buf.length) {
+          res.setHeader('Content-Encoding', 'gzip');
+          res.setHeader('Vary', 'Accept-Encoding');
+          res.removeHeader('Content-Length');
+          return origSend(gz as any);
+        }
+      }
+      return origSend(body as any);
+    }) as typeof res.send;
+    next();
+  });
 
   app.use(
     express.json({
@@ -160,14 +197,23 @@ async function startServer() {
     if (validSession(parseCookies(req.headers.cookie)[cookieName])) return next();
     res.status(401).json({ error: 'Authentication required.' });
   });
-  process.once('SIGTERM', () => { void flushBotSnapshot().finally(() => process.exit(0)); });
+  const shutdown = () => { void flushBotSnapshot().finally(() => process.exit(0)); };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
   // ── HEALTH & STATE API ──
   app.get('/api/health', (_req: Request, res: Response) => {
+    const runtime = getRuntimeStatus();
     res.json({
       ok: true,
       bot: botState.config.botName,
       community: botState.config.bannerTitle,
       baileysStatus: getBaileysStatus().status,
+      runtime: {
+        instanceId: runtime.instanceId,
+        instanceLabel: runtime.instanceLabel,
+        isActive: runtime.isActive,
+        phase: runtime.phase,
+      },
     });
   });
 
@@ -183,7 +229,21 @@ async function startServer() {
       stats: botState.stats,
       secrets: getWhatsAppConfigStatus(),
       baileys: getBaileysStatus(),
+      runtime: getRuntimeStatus(),
     });
+  });
+
+  app.get('/api/runtime/status', (_req: Request, res: Response) => {
+    res.json(getRuntimeStatus());
+  });
+
+  app.post('/api/runtime/switch', async (req: Request, res: Response) => {
+    try {
+      const targetInstance = String(req.body?.targetInstance || '');
+      res.json(await switchRuntime(targetInstance));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Server switch failed.', ...getRuntimeStatus() });
+    }
   });
 
   app.put('/api/config', (req: Request, res: Response) => {
@@ -425,7 +485,9 @@ async function startServer() {
       const { imageBuffer, followUp, ...rest } = payload;
       const out: Record<string, unknown> = { ...rest };
       if (!out.imageUrl && imageBuffer) {
-        out.imageUrl = `data:image/png;base64,${Buffer.from(imageBuffer).toString('base64')}`;
+        const raw = Buffer.from(imageBuffer);
+        const mime = raw[0] === 0xff && raw[1] === 0xd8 ? 'image/jpeg' : 'image/png';
+        out.imageUrl = `data:${mime};base64,${raw.toString('base64')}`;
       }
       if (followUp) {
         out.followUp = toPublicReply(followUp);
@@ -553,9 +615,38 @@ async function startServer() {
     });
   });
 
-  app.get('/api/download-zip', (_req: Request, res: Response) => {
-    const zipPath = path.join(ASSET_DIR, 'the-new-world-pieck-bot.zip');
-    res.download(zipPath, 'the-new-world-pieck-bot.zip');
+  app.get('/api/download-zip', async (_req: Request, res: Response) => {
+    const assetZip = path.join(ASSET_DIR, 'the-new-world-pieck-bot.zip');
+    if (fs.existsSync(assetZip)) {
+      res.download(assetZip, 'the-new-world-pieck-bot.zip');
+      return;
+    }
+    try {
+      const root = process.cwd();
+      const tmpZip = path.join(os.tmpdir(), 'the-new-world-pieck-bot.zip');
+      const excludeDirs = new Set(['node_modules', 'dist', 'build', '.git', 'bin', 'coverage', '.aistudio', 'baileys_auth_info', 'auth_info_baileys', 'play-cache']);
+      const excludeFiles = new Set(['preview.png', '.DS_Store', 'bun.lock']);
+      const zip = new JSZip();
+      const walk = (dir: string, rel = '') => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+          const fullPath = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            if (!excludeDirs.has(entry.name)) walk(fullPath, relPath);
+          } else if (entry.isFile()) {
+            if (excludeFiles.has(entry.name) || entry.name.endsWith('.zip') || entry.name.endsWith('.log')) continue;
+            if (entry.name.startsWith('.env') && entry.name !== '.env.example') continue;
+            zip.file(relPath, fs.readFileSync(fullPath));
+          }
+        }
+      };
+      walk(root);
+      const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+      fs.writeFileSync(tmpZip, buf);
+      res.download(tmpZip, 'the-new-world-pieck-bot.zip');
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to build project archive.' });
+    }
   });
 
   app.get('/api/cards/download-zip', async (req: Request, res: Response) => {
@@ -682,6 +773,10 @@ async function startServer() {
 
   app.post('/api/baileys/pair', async (req: Request, res: Response) => {
     try {
+      if (!getRuntimeStatus().isActive) {
+        res.status(409).json({ error: 'This server is on standby. Make it active before pairing WhatsApp.', ...getBaileysStatus() });
+        return;
+      }
       const body = req.body as { phoneNumber?: string; customCode?: string };
       const snapshot = await requestPairingForNumber(String(body.phoneNumber || ''), body.customCode);
       res.json(snapshot);
@@ -692,6 +787,10 @@ async function startServer() {
   });
 
   app.post('/api/baileys/disconnect', async (_req: Request, res: Response) => {
+    if (!getRuntimeStatus().isActive) {
+      res.status(409).json({ error: 'This server is on standby. Switch to the active server before disconnecting WhatsApp.', ...getBaileysStatus() });
+      return;
+    }
     const snapshot = await disconnectBaileysSession();
     res.json(snapshot);
   });
@@ -702,7 +801,13 @@ async function startServer() {
   });
 
   // ── BOT ARTWORK & LINK-PREVIEW PAGE ──
-  app.use('/assets', express.static(ASSET_DIR, { maxAge: 0 }));
+  app.use('/assets', (req, res, next) => {
+    if (req.path.toLowerCase().endsWith('.zip')) {
+      res.status(404).end();
+      return;
+    }
+    next();
+  }, express.static(ASSET_DIR, { maxAge: '1d', etag: true }));
   app.get('/pieck', (req: Request, res: Response) => {
     const appUrl = process.env.APP_URL?.trim().replace(/\/+$/, '');
     const base = appUrl && /^https?:\/\//i.test(appUrl) ? appUrl : `${req.protocol}://${req.get('host')}`;
@@ -749,15 +854,17 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    app.use('/assets', express.static(path.join(distDir, 'assets'), { maxAge: '7d', immutable: true }));
+    app.use(express.static(distDir, { maxAge: '1h', etag: true }));
     app.get('*', (_req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
   app.listen(port, '0.0.0.0', () => {
     console.log(`The new world Studio (Pieck Bot) running on http://0.0.0.0:${port}`);
-    autoResumeBaileysIfSaved().catch(err => console.error('WhatsApp restore failed', err));
+    startRuntimeControl().catch(err => console.error('Runtime control failed', err));
     warmUpYtDlp(); // install/check yt-dlp at boot so the first .play isn't slow
   });
 }

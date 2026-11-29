@@ -23,16 +23,25 @@ export async function writeCloud(id: string, value: string) {
 export async function deleteCloud(id: string) {
   await request(`?id=eq.${encodeURIComponent(id)}`, 'DELETE');
 }
-// Serialize snapshots; retain the newest pending snapshot on failure.
+// Serialize and coalesce snapshots; retain the newest pending snapshot on failure.
 let pending: string | undefined;
 let running: Promise<void> | undefined;
 let retry: ReturnType<typeof setTimeout> | undefined;
+let debounce: ReturnType<typeof setTimeout> | undefined;
+const SNAPSHOT_DEBOUNCE_MS = Math.max(0, Number(process.env.SNAPSHOT_DEBOUNCE_MS) || 2000);
 export function queueBotSnapshot(value: string) {
   if (!cloudEnabled) return;
   pending = value;
-  if (!running && !retry) void flushBotSnapshot();
+  if (running || retry) return;
+  if (debounce) return;
+  debounce = setTimeout(() => {
+    debounce = undefined;
+    void flushBotSnapshot();
+  }, SNAPSHOT_DEBOUNCE_MS);
+  debounce.unref?.();
 }
 export function flushBotSnapshot(): Promise<void> {
+  if (debounce) { clearTimeout(debounce); debounce = undefined; }
   if (running) return running;
   if (retry) { clearTimeout(retry); retry = undefined; }
   running = (async () => {
@@ -43,6 +52,7 @@ export function flushBotSnapshot(): Promise<void> {
         pending ??= value;
         console.error('Bot state backup failed:', error);
         retry = setTimeout(() => { retry = undefined; void flushBotSnapshot(); }, 5000);
+        retry.unref?.();
         break;
       }
     }

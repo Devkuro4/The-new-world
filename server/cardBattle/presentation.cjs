@@ -170,7 +170,9 @@ function battleText(b,ctx,extra=''){
     if(c.status.silence)out.push(`${pre}pass — if no usable action`);
   }
   out.push(`${ctx.prefix}switch · ${ctx.prefix}forfeit`);
-  return out.join('\n');
+  let text=out.join('\n');
+  if(text.length>1024)text=text.replace(/\n{2,}/g,'\n');
+  return text;
 }
 
 function moveList(c,pre,index){

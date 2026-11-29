@@ -4,4 +4,13 @@ const teams=[{id:'a',cards:[c(ids[0],'a1'),c(ids[1],'a2')]},{id:'b',ai:true,card
 let b=B.createBattle(teams,{now:0});A.throws(()=>B.action(b,b.sides[1-b.turn].id,{type:'move',index:1},{now:1}));const prev=JSON.stringify(b);let next=B.action(b,b.sides[b.turn].id,{type:'move',index:1},{now:1,random:()=>.99});A.equal(JSON.stringify(b),prev);A.notEqual(next.turn,b.turn);
 const txt=UI.battleText(next,{prefix:'.',label:x=>x}),event=next.events.find(e=>e.type==='attack');A.ok(txt.indexOf(`took ${event.amount} damage!`)>0);A.ok(txt.indexOf(`${event.hp}/${event.maxHp} HP`)>txt.indexOf(`took ${event.amount} damage!`));
 const low=B.createBattle([{id:'a',cards:[c(ids[0],'l1',10)]},{id:'b',cards:[c(ids[1],'l2',10)]}],{now:0});A.match(UI.battleText(low,{prefix:'.',label:x=>x}),new RegExp(`🔒 ${M.all(ids[0]).find(move=>move.category==='ultimate').name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')} \\[Ultimate\\] · Locked`));A.equal(M.statuses.regeneration,undefined);
+const ultMove=M.all(ids[0]).find(m=>m.category==='ultimate');
+const ultLoadout=[...M.initial(ids[0],25),ultMove.id];
+let itemTest=B.createBattle([{id:'a',cards:[{id:ids[0],uid:'u1',level:25,loadout:ultLoadout}]},{id:'b',cards:[c(ids[1],'u2',25)]}],{mode:'wild',now:0});
+itemTest.turn=0;const uCard=itemTest.sides[0].cards[0];const uMoves=B.options(itemTest).moves;const atk=uMoves.find(m=>m.category==='attack');const ult=uMoves.find(m=>m.category==='ultimate');
+uCard.cooldowns[atk.id]=4;uCard.cooldowns[ult.id]=4;uCard.status={burn:2};
+A.throws(()=>B.action(itemTest,'a',{type:'item',key:'energyElixir',index:ult.index},{now:1}),/Ultimate/);
+A.throws(()=>B.action(itemTest,'a',{type:'item',key:'antidote'},{now:1}),/status effect/);
+const afterElixir=B.action(itemTest,'a',{type:'item',key:'energyElixir',index:atk.index},{now:1});
+A.equal(afterElixir.sides[0].cards[0].cooldowns[atk.id]||0,0);
 A.equal(B.action(b,b.sides[b.turn].id,{type:'move',index:1},{now:120000}).phase,'cancelled');for(let i=1;i<200&&b.phase!=='ended';i++){b.sides[b.turn].ai=true;b=B.action(b,b.sides[b.turn].id,B.aiAction(b),{now:i,random:()=>.99});}A.equal(b.phase,'ended');A.equal(B.rewards(b).length,2);console.log('Battle smoke tests passed');

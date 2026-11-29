@@ -1,7 +1,10 @@
-const {Economy}=require('./economy.cjs'),{WildEncounters,randomCharacterId}=require('./wild.cjs'),{PvP}=require('./pvp.cjs'),{CardTower}=require('./tower.cjs'),{Expeditions,DIFFICULTIES}=require('./expeditions.cjs'),B=require('./battle.cjs'),R=require('./registry.cjs'),M=require('./moves.cjs');
+const {Economy,ODDS,RARITIES}=require('./economy.cjs'),{WildEncounters,randomCharacterId}=require('./wild.cjs'),{PvP}=require('./pvp.cjs'),{CardTower,FLOORS}=require('./tower.cjs'),{Expeditions,DIFFICULTIES}=require('./expeditions.cjs'),B=require('./battle.cjs'),R=require('./registry.cjs'),M=require('./moves.cjs');
 const {randomUUID}=require('node:crypto');
 const meta=c=>c.id.startsWith('catalog:')?R.getCollectible(c.id):R.getCard(c.id);
 const itemKeys=['healthPotion','purificationVial','xpBooster','energyElixir','antidote'];
+const itemNames={healthPotion:'Health Potion',purificationVial:'Purification Vial',xpBooster:'XP Booster',energyElixir:'Energy Elixir',antidote:'Antidote'};
+const packKeys=['miniUniversal','midiUniversal','maxiUniversal','super','universal'];
+const packNames={miniUniversal:'Mini Universal Pack',midiUniversal:'Midi Universal Pack',maxiUniversal:'Maxi Universal Pack',super:'Super Pack',universal:'Universal Card Pack'};
 const cardLine=(c,i)=>{const m=meta(c);return `${String(i+1).padStart(2,'0')}. ${m.name} · ${m.rarity} · Lv. ${c.level}`;};
 function displayCard(text,id){
   return {text, artwork:R.cardArtwork(id)};
@@ -42,7 +45,7 @@ function settle(v,{claimExpeditionFor}={}){
         if(r.replace&&!wild.get(r.group))v.state.nextSpawn[r.group]=0;
       }else if(service===pvp){for(const p of r.players)grant(p.player,p.credits,{},[],p.xp,[]);}
       else if(r.kind==='floorXP')grant(r.player,0,{},[],r.xp);
-      else if(r.kind==='towerResult')grant(r.player,r.rewards.credits,{super:r.rewards.superPacks,ascensionCores:r.rewards.ascensionCores},[],[],r.cards);
+      else if(r.kind==='towerResult')grant(r.player,r.rewards.credits,{ascensionCores:r.rewards.ascensionCores},[],[],r.cards);
       else if(r.kind==='expeditionCompleted'){
         if(r.player!==claimExpeditionFor)continue;
         grant(r.player,r.rewards.credits,{trainingMaterials:r.rewards.trainingMaterials,ascensionCores:r.rewards.ascensionCores});
@@ -57,7 +60,6 @@ function outcomeText(outcome){
   if(!outcome)return '';
   const reward=outcome.rewards||outcome,lines=[];
   if(Number.isFinite(reward.credits)&&reward.credits>0)lines.push(`Credits earned: +${reward.credits}`);
-  if(Number.isFinite(reward.superPacks)&&reward.superPacks>0)lines.push(`Super Packs: +${reward.superPacks}`);
   if(Number.isFinite(reward.ascensionCores)&&reward.ascensionCores>0)lines.push(`Ascension Cores: +${reward.ascensionCores}`);
   if(outcome.captured){const card=meta(outcome.captured);lines.push(`Card claimed: ${card.name} · ${card.rarity}`);}
   return lines.length?`*BATTLE REWARDS*\n${lines.join('\n')}`:'';
@@ -74,7 +76,10 @@ const TOWER_TRANSITIONS={
   9:'You climb into a vast, crumbling chamber. The walls are covered in strange markings, and the air feels unusually heavy...\n\nA menacing presence draws near...',
   10:'You reach the highest floor of the tower.\n\nA massive chamber stretches before you. The enormous doors close behind you as a terrifying presence fills the room...\n\n*The Final Guardian awaits!*',
 };
-const towerTransition=floor=>`🏰 *CARD TOWER*\n\n━━━━━━━━━━━━━━━━━━\n\n*FLOOR ${floor} / 10*\n\n${TOWER_TRANSITIONS[floor]}\n\n━━━━━━━━━━━━━━━━━━`;
+const towerTransition=floor=>{
+  const meta=FLOORS[floor-1];
+  return `🏰 *CARD TOWER*\n\n━━━━━━━━━━━━━━━━━━\n\n*FLOOR ${floor} / 10 (${meta.rank}-Rank)*\n\n${TOWER_TRANSITIONS[floor]}\n\n━━━━━━━━━━━━━━━━━━`;
+};
 const expeditionList=prefix=>`*🧭 CARD EXPEDITIONS*\n\nSend your cards on expeditions to explore unknown regions and collect valuable resources.\n\n*AVAILABLE EXPEDITIONS*\n\n${DIFFICULTIES.map(d=>`${d.id}. ${d.name}\n   Min. Level: ${d.minLevel}+\n   Duration: ${d.hours} Hour${d.hours===1?'':'s'}`).join('\n\n')}\n\n━━━━━━━━━━━━━━\n\nType \`${prefix}exped start <number>\` to select an expedition difficulty.`;
 const expeditionRewards=r=>`*🧭 EXPEDITION COMPLETED!*\n\n_Your selected cards have returned from their expedition!_\n\n*REWARDS OBTAINED*\n\n- Credits × ${r.rewards.credits}\n- Training Materials × ${r.rewards.trainingMaterials}\n- Ascension Cores × ${r.rewards.ascensionCores}\n\nYour cards have been returned to your collection.`;
 function run(state,ctx,command,args){
@@ -100,7 +105,7 @@ function run(state,ctx,command,args){
   ].join('\n'));
   case 'more':return reply([
     '*CARD BATTLE CONTROLS*',`${ctx.prefix}move <n> · ${ctx.prefix}switch · ${ctx.prefix}forfeit · ${ctx.prefix}heal`,
-    `${pre}buy <n> · ${ctx.prefix}openpack · ${ctx.prefix}openspack · ${pre}use <item>`,
+    `${pre}buy <n> · ${ctx.prefix}cardpack info · ${ctx.prefix}openpack · ${ctx.prefix}openspack · ${pre}use <item>`,
     `${ctx.prefix}learn · ${ctx.prefix}cmi · ${ctx.prefix}merge <a> <b> <c>`,`${ctx.prefix}effects on|off`
   ].join('\n'));
   case 'start':{
@@ -276,13 +281,13 @@ function run(state,ctx,command,args){
       return {...battleReply(result.battle,ctx,towerTransition(result.floor)),towerFloor:result.floor};
     }
     const ti=tower.info(p);
-    if(ti.active)return reply(`🏰 *TOWER RUN ACTIVE*\n\nYou're currently on Floor ${ti.activeFloor}.\n\nType \`${ctx.prefix}tower start\` to resume the battle.`);
+    if(ti.active)return reply(`🏰 *TOWER RUN ACTIVE*\n\nYou're currently on Floor ${ti.activeFloor} (${FLOORS[ti.activeFloor-1].rank}-Rank).\n\nType \`${ctx.prefix}tower start\` to resume the battle.`);
     if(!ti.available&&!ti.active)return reply(`⏳ *DAILY ATTEMPT USED!*\n\nYou've already challenged the Tower today. Come back tomorrow for another run!`);
-    return reply(`*🏰 CARD TOWER*\n\nChallenge all 10 floors and face increasingly powerful opponents.\n\n_One attempt per day._\n\n━━━━━━━━━━━━━━\n\n*REWARDS*\n\n- Card XP\n- Credits\n- Ascension Materials\n- Super Pack\n\n━━━━━━━━━━━━━━\n\nComplete all 10 floors to claim the full rewards!\n\nType \`${ctx.prefix}tower start\` to begin!`);
+    return reply(`*🏰 CARD TOWER*\n\nChallenge all 10 floors (E-Rank to S-Rank) and face increasingly powerful opponents.\n\n*TOWER RECORD*\nHighest Floor: ${ti.record.highestFloor}/10\nTower Rank: ${ti.record.badge}\n\n_One attempt per day._\n\n━━━━━━━━━━━━━━\n\n*REWARDS*\n\n- Card XP\n- Credits\n- Ascension Materials\n\n━━━━━━━━━━━━━━\n\nComplete all 10 floors to claim the full rewards!\n\nType \`${ctx.prefix}tower start\` to begin!`);
   }
   case 'next':result=tower.next(g,p);return {...battleReply(result.battle,ctx,towerTransition(result.floor)),towerFloor:result.floor};
   case 'move':case 'switch':case 'desperate':case 'pass':{const cur=current();if(command==='switch'&&!a){if(cur.battle.sides[cur.battle.turn].id!==p)throw Error('Not your turn');return reply(B.options(cur.battle).switches.map(x=>`${x.index}. ${R.getCard(x.id).name} · HP ${x.hp}`).join('\n')||'No available switches');}const cmd={type:command,index:n};result=cur.kind==='pvp'?pvp.act(g,p,cmd):cur.kind==='wild'?wild.act(g,p,cmd):tower.act(g,p,cmd);break;}
-  case 'forfeit':{const cur=current();const match=cur.kind==='pvp'?pvp.active(p):cur.kind==='wild'?wild.get(g):tower.active(p);const b=match.battle;b.phase='ended';b.winner=b.sides.find(side=>side.id!==p).id;b.lastActivity=Date.now();b.events=[{type:'forfeit',player:p}];if(cur.kind==='pvp')pvp.finish(match);else if(cur.kind==='wild')wild.finish(g,match);else{const summary={floor:match.floor,enemiesDefeated:match.enemiesDefeated};tower.finish(match,false);settle(v);return battleReply(b,ctx,`🏰 *CARD TOWER*\n\n━━━━━━━━━━━━━━━━━━\n\n*RUN FORFEITED!*\n\nGiving up already?\n\nThe Tower expected a challenge, not a coward.\n\nFloor reached: ${summary.floor}\nEnemies defeated: ${summary.enemiesDefeated}\n\n━━━━━━━━━━━━━━━━━━\n\n> Your Tower progress has been reset.\n\n> You can challenge the Tower again tomorrow!`);}settle(v);return battleReply(b,ctx,`${ctx.label(p)} forfeited the battle!`);}
+  case 'forfeit':{const cur=current();const match=cur.kind==='pvp'?pvp.active(p):cur.kind==='wild'?wild.get(g):tower.active(p);const b=match.battle;b.phase='ended';b.winner=b.sides.find(side=>side.id!==p).id;b.lastActivity=Date.now();b.events=[{type:'forfeit',player:p}];if(cur.kind==='pvp')pvp.finish(match);else if(cur.kind==='wild')wild.finish(g,match);else{const summary={floor:match.floor,enemiesDefeated:match.enemiesDefeated};tower.finish(match,false);settle(v);return {text:`🏰 *CARD TOWER*\n\n━━━━━━━━━━━━━━━━━━\n\n*RUN FORFEITED!*\n\nGiving up already?\n\nThe Tower expected a challenge, not a coward.\n\nFloor reached: ${summary.floor}\nEnemies defeated: ${summary.enemiesDefeated}\n\n━━━━━━━━━━━━━━━━━━\n\nYour Tower progress has been reset.\n\nYou can challenge the Tower again tomorrow!`,battle:b};}settle(v);return battleReply(b,ctx,`${ctx.label(p)} forfeited the battle!`);}
   case 'heal':requireIdle();if(Date.now()<(state.heals[p]||0))throw Error('Healing is on cooldown');e.transaction(p,pl=>{for(const c of pl.cards)if(R.isBattleReady(c.id)&&!exped.locked(p,c.uid))c.hp=R.statsAt(c.id,c.level).HP;});state.heals[p]=Date.now()+1800000;return reply('Battle-ready cards healed.');
   case 'exped':{
     const i=exped.info(p);
@@ -304,16 +309,139 @@ function run(state,ctx,command,args){
     throw Error(`Use ${ctx.prefix}exped start <number>`);
   }
   case 'shop':{
-    const header=`*CARD SHOP*\nCredits: ${info().credits}`;
-    if(!a)return reply(`${header}\n\n${ctx.prefix}cardshop 1 — Packs\n${ctx.prefix}cardshop 2 — Consumables`);
+    const credits=info().credits;
+    if(!a)return reply([
+      '🛒 *CARD SHOP*',
+      '',
+      `💳 Credits: ${credits}`,
+      '',
+      `\`${ctx.prefix}cardshop 1\` - Card Packs`,
+      `\`${ctx.prefix}cardshop 2\` - Consumables`,
+      '',
+      'Token Exchange - Coming Soon',
+    ].join('\n'));
     const items=e.shop(n);
     state.shop[p]=n;
-    const rates=n===1?'\n\n*Universal Pack*\n3 cards · 5% chance of a fourth\nC 65% · UC 25% · R 8%\nSR 1.7% · SSR 0.25% · UR 0.05%':'';
-    return reply(`${header}\n\n`+items.map(x=>`${x.index}. ${x.name} — ${x.price} Credits`).join('\n')+rates+`\n\n${pre}buy <number>`);
+    if(n===1){
+      return reply([
+        '🎴 *CARD PACKS*',
+        '',
+        `💳 Credits: ${credits}`,
+        '',
+        '━━━━━━━━━━━━━━━━━━',
+        '',
+        items.map(x=>`• ${x.index}. ${x.name} — ${x.price.toLocaleString()} Credits`).join('\n\n'),
+        '',
+        '━━━━━━━━━━━━━━━━━━',
+        '',
+        `Type \`${ctx.prefix}cardpack info\` to view drop chances.`,
+        '',
+        '━━━━━━━━━━━━━━━━━━',
+        '',
+        `\`${pre}buy <number>\``,
+      ].join('\n'));
+    }
+    return reply([
+      '🧪 *CONSUMABLES*',
+      '',
+      `💳 Credits: ${credits}`,
+      '',
+      '━━━━━━━━━━━━━━━━━━',
+      '',
+      items.map(x=>`${x.index}. ${x.name} — ${x.price.toLocaleString()} Credits\n${x.description}`).join('\n\n'),
+      '',
+      '━━━━━━━━━━━━━━━━━━',
+      '',
+      `\`${pre}buy <number>\``,
+    ].join('\n'));
+  }
+  case 'cardpack':{
+    if(a&&a.toLowerCase()!=='info')throw Error(`Use ${ctx.prefix}cardpack info`);
+    const pct=v=>String(v/100);
+    const uRates=RARITIES.map((r,i)=>`${r}: ${pct(ODDS.universal[i])}%`).join('\n');
+    const sRates=RARITIES.slice(2).map((r,i)=>`${r}: ${pct(ODDS.super[i+2])}%`).join('\n');
+    return reply([
+      '🎴 *CARD PACK INFORMATION*',
+      '',
+      '━━━━━━━━━━━━━━━━━━',
+      '',
+      '*MINI UNIVERSAL PACK*',
+      '• Guaranteed: 2 Cards',
+      'Bonus Card: 5% chance',
+      '',
+      '*MIDI UNIVERSAL PACK*',
+      '• Guaranteed: 4 Cards',
+      'Bonus Card: 5% chance',
+      '',
+      '*MAXI UNIVERSAL PACK*',
+      '• Guaranteed: 6 Cards',
+      'Bonus Card: 5% chance',
+      '',
+      '━━━━━━━━━━━━━━━━━━',
+      '',
+      '*SUPER PACK*',
+      '',
+      'Guaranteed: 4 Cards',
+      '',
+      'No Common or Uncommon Cards',
+      '',
+      '━━━━━━━━━━━━━━━━━━',
+      '',
+      '*RARITY DROP RATES*',
+      '',
+      uRates,
+      '',
+      '━━━━━━━━━━━━━━━━━━',
+      '',
+      '*SUPER PACK RARITY DROP RATES*',
+      '',
+      sRates,
+      '',
+      '━━━━━━━━━━━━━━━━━━',
+    ].join('\n'));
   }
   case 'buy':{const r=e.buy(p,state.shop[p]||1,n);return reply(`Purchased ${r.name}. Balance: ${r.balance} Credits.`);}
-  case 'openpack':case 'openspack':{const r=e.open(p,command==='openpack'?'universal':'super');return displayCard(UI.title('PACK OPENED')+'\n\n'+r.cards.map(cardLine).join('\n')+`\n\nUse ${ctx.prefix}cards to view your collection.`,r.cards[0].id);}
-  case 'bag':return reply(`Credits: ${info().credits}\n`+itemKeys.map((k,i)=>`${i+1}. ${k}: ${info().items[k]||0}`).join('\n')+`\n${pre}use <number> [move index]`);
+  case 'openpack':case 'openspack':{
+    let kind='super';
+    if(command==='openpack'){
+      const token=(a||'').toLowerCase();
+      const map={mini:'miniUniversal','1':'miniUniversal',miniuniversal:'miniUniversal',midi:'midiUniversal','2':'midiUniversal',midiuniversal:'midiUniversal',maxi:'maxiUniversal','3':'maxiUniversal',maxiuniversal:'maxiUniversal',super:'super','4':'super',universal:'universal'};
+      if(token){
+        kind=map[token];
+        if(!kind)throw Error(`Use ${ctx.prefix}openpack <mini|midi|maxi|super>`);
+      }else{
+        const owned=info().items||{};
+        const universalOwned=['miniUniversal','midiUniversal','maxiUniversal','universal'].filter(k=>(owned[k]||0)>0);
+        if(universalOwned.length>1){
+          return reply(`*PACKS IN BAG*\n\n${universalOwned.map(k=>`• ${packNames[k]}: ${owned[k]}`).join('\n')}\n\nUse \`${ctx.prefix}openpack <mini|midi|maxi>\` to choose one.`);
+        }
+        kind=universalOwned[0]||'miniUniversal';
+      }
+    }
+    const r=e.open(p,kind);
+    return displayCard([
+      UI.title(`${(r.name||'PACK').toUpperCase()} OPENED`),
+      ...(r.bonus?['✨ Bonus card triggered!']:[]),
+      '',
+      ...r.cards.map(cardLine),
+      '',
+      `Use ${ctx.prefix}cards to view your collection.`,
+    ].join('\n'),r.cards[0].id);
+  }
+  case 'bag':{
+    const owned=info().items||{};
+    const packsOwned=packKeys.filter(k=>(owned[k]||0)>0).map(k=>`• ${packNames[k]}: ${owned[k]}`);
+    return reply([
+      `💳 Credits: ${info().credits}`,
+      '',
+      '*CONSUMABLES*',
+      ...itemKeys.map((k,i)=>`${i+1}. ${itemNames[k]}: ${owned[k]||0}`),
+      ...(packsOwned.length?['','*CARD PACKS*',...packsOwned]:[]),
+      '',
+      `${pre}use <number> [move index]`,
+      ...(packsOwned.length?[`${ctx.prefix}openpack [mini|midi|maxi] · ${ctx.prefix}openspack`]:[]),
+    ].join('\n'));
+  }
   case 'use':{const key=itemKeys[n-1]||a;if(key==='xpBooster'){requireIdle();e.activateBooster(p);return reply('XP Booster active for 10 minutes.');}if(!itemKeys.includes(key))throw Error('Unknown item');const cur=current();if(cur.kind==='pvp')throw Error('Consumables disabled in PvP');if(!(info().items[key]>0))throw Error('Insufficient inventory');const cmd={type:'item',key,index:num(args[1])};result=cur.kind==='wild'?wild.act(g,p,cmd):tower.act(g,p,cmd);if(result.battle.phase!=='cancelled')e.transaction(p,pl=>e.spend(pl,key));break;}
   case 'merge':{requireIdle();if(args.length!==3||new Set(args.map(num)).size!==3)throw Error('Select three distinct card indices');const cards=args.map(x=>owned(num(x)));if(cards.some(c=>!R.isBattleReady(c.id)))throw Error('Merging requires battle-ready cards');if(cards.some(c=>c.id!==cards[0].id||exped.locked(p,c.uid)))throw Error('Cards must be identical and available');const target=R.getCard(R.resolveBattleId(cards[0].id)).mergeTarget;if(!target)throw Error('No higher-rarity version available');const selectedIds=new Set(cards.map(c=>c.uid));const uid=randomUUID();const best=cards.sort((a,b)=>b.level-a.level||b.xp-a.xp)[0];e.transaction(p,pl=>{pl.cards=pl.cards.filter(c=>!cards.some(x=>x.uid===c.uid));pl.cards.push({id:target,uid,level:best.level,xp:best.xp});});if(state.decks[p]?.some(id=>selectedIds.has(id))){
     state.decks[p]=[...new Set(state.decks[p].map(id=>selectedIds.has(id)?uid:id))];
@@ -329,8 +457,8 @@ function run(state,ctx,command,args){
     return battleReply(result.battle,ctx,`🏰 *CARD TOWER*\n\n━━━━━━━━━━━━━━━━━━\n\n*FLOOR ${result.floor} CLEARED!*\n\nThe enemy has been defeated!\n\n*REWARDS OBTAINED*\n\n${xp||'Card XP retained'}\n\n━━━━━━━━━━━━━━━━━━\n\n*The show goes on!*\n\nType \`${ctx.prefix}next\` to proceed to Floor ${result.floor+1}.`);
   }
   if(outcome&&result.battle?.mode==='tower'){
-    if(outcome.cleared)return battleReply(result.battle,ctx,`🏰 *CARD TOWER*\n\n━━━━━━━━━━━━━━━━━━\n\n*🏆 TOWER CONQUERED!*\n\nIncredible! You have conquered all 10 floors of the Card Tower!\n\n━━━━━━━━━━━━━━━━━━\n*FINAL REWARDS*\n\n- Credits: ${outcome.rewards.credits}\n- Ascension Core: ${outcome.rewards.ascensionCores}\n- Super Pack × ${outcome.rewards.superPacks}\n\n*RUN SUMMARY*\n\nFloors Cleared: 10/10\nEnemies Defeated: ${outcome.enemiesDefeated}/30`);
-    return battleReply(result.battle,ctx,`🏰 *CARD TOWER*\n\n━━━━━━━━━━━━━━━━━━\n\n❌ *FLOOR FAILED!*\n\nYour entire team has been defeated!\n\nYou couldn't clear Floor ${result.floor}.\n\n*RUN SUMMARY*\n\nHighest Floor Cleared: ${outcome.floorsCleared}\nEnemies Defeated: ${outcome.enemiesDefeated}\n\n> Your Tower progress has been reset.\n> Your earned Card XP has been retained.\n> You can challenge the Tower again tomorrow!`);
+    if(outcome.cleared)return {text:`🏰 *CARD TOWER*\n\n━━━━━━━━━━━━━━━━━━\n\n*🏆 TOWER CONQUERED!*\n\nIncredible! You have conquered all 10 floors of the Card Tower!\n\n━━━━━━━━━━━━━━━━━━\n*FINAL REWARDS*\n\n- Credits: ${outcome.rewards.credits}\n- Ascension Core: ${outcome.rewards.ascensionCores}\n- Tower Rank: ${outcome.badge}\n\n*RUN SUMMARY*\n\nFloors Cleared: 10/10\nEnemies Defeated: ${outcome.enemiesDefeated}/30`,battle:result.battle};
+    return {text:`🏰 *CARD TOWER*\n\n━━━━━━━━━━━━━━━━━━\n\n❌ *FLOOR FAILED!*\n\nYour entire team has been defeated!\n\nYou couldn't clear Floor ${result.floor}.\n\n*RUN SUMMARY*\n\nHighest Floor Cleared: ${outcome.floorsCleared}\nEnemies Defeated: ${outcome.enemiesDefeated}\n\n━━━━━━━━━━━━━━━━━━\n\nYour Tower progress has been reset.\n\nYou can challenge the Tower again tomorrow!`,battle:result.battle};
   }
   return battleReply(result.battle,ctx,[result.dialogue,result.floor?`Floor ${result.floor}`:'',outcomeText(outcome)].filter(Boolean).join('\n'));
 }

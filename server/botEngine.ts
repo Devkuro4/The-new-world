@@ -14,6 +14,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import yts from 'yt-search';
 import {
   COMMAND_CATEGORIES,
@@ -48,7 +50,7 @@ import {
 
 const CARD_BATTLE_COMMANDS = new Set([
   'cb', 'starter', 'cards', 'catalog', 'ss', 'ci', 'card', 'deck', 'swap', 't2col', 'wild', 'claim', 'pvp', 'tower', 'next',
-  'exped', 'move', 'switch', 'desperate', 'pass', 'forfeit', 'heal', 'cardshop', 'openpack', 'openspack',
+  'exped', 'move', 'switch', 'desperate', 'pass', 'forfeit', 'heal', 'cardshop', 'cardpack', 'openpack', 'openspack',
   'bag', 'merge', 'learn', 'cmi', 'effects',
 ]);
 
@@ -93,6 +95,10 @@ export interface BotState {
   activeBlackjack: Record<string, BlackjackSession>;
   activeConnect4: Record<string, { board: number[][]; turn: number }>;
   activeWordChain: Record<string, { lastWord: string; used: string[]; score: number }>;
+  activeHangman?: Record<string, { word: string; guessed: string[]; lives: number }>;
+  activeRiddles?: Record<string, { q: string; a: string; reward: number }>;
+  activeMathQuizzes?: Record<string, { q: string; a: number; reward: number }>;
+  activeGuessNumber?: Record<string, { number: number; attempts: number }>;
   lotteryPool: {
     jackpot: number;
     tickets: Array<{ playerId: string; playerName: string }>;
@@ -334,19 +340,44 @@ export async function restoreCloudState(): Promise<void> {
 }
 
 export function persistState(): void {
-  queueBotSnapshot(JSON.stringify(botState));
+  const serialized = JSON.stringify(botState);
+  queueBotSnapshot(serialized);
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
-    fs.writeFileSync(STATE_FILE, JSON.stringify(botState, null, 2), 'utf8');
+    fs.writeFileSync(STATE_FILE, serialized, 'utf8');
   } catch {
     // Non-fatal in read-only environments
   }
 }
 
+function hasCardBattleWorkDue(cb: Record<string, any>, now: number): boolean {
+  const runs = cb.exped?.runs;
+  if (runs) {
+    for (const r of Object.values(runs) as Array<any>) {
+      if (r && !r.completedAt && now >= Number(r.endsAt || 0)) return true;
+    }
+  }
+  for (const key of ['exped', 'wild', 'pvp', 'tower']) {
+    const outbox = cb[key]?.outbox;
+    if (outbox && Object.keys(outbox).length > 0) return true;
+  }
+  const nextSpawn = cb.nextSpawn;
+  if (nextSpawn) {
+    const wildGroups = cb.wild?.groups || {};
+    for (const [group, due] of Object.entries(nextSpawn)) {
+      if (group.endsWith('@g.us') && now >= Number(due || 0) && !Object.hasOwn(wildGroups, group)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function tickCardBattle(): Array<{group: string; text: string; artwork?: CardArtwork}> {
   if (!botState.cardBattle) return [];
+  if (!hasCardBattleWorkDue(botState.cardBattle, Date.now())) return [];
   const draft = structuredClone(botState.cardBattle);
   const notices = cardBattleAdapter.tick(draft);
   if (JSON.stringify(draft) !== JSON.stringify(botState.cardBattle)) {
@@ -362,8 +393,13 @@ const LOTTERY_TICKET_PRICE = 250;
 const LOTTERY_DRAW_THRESHOLD = 5;
 const LOTTERY_BASE_SEED = 1000;
 const WORK_COOLDOWN_MS = 3 * 60_000;
+const BEG_COOLDOWN_MS = 2 * 60_000;
+const CRIME_COOLDOWN_MS = 6 * 60_000;
 const FISH_COOLDOWN_MS = 5 * 60_000;
+const DIG_COOLDOWN_MS = 4 * 60_000;
 const DAILY_COOLDOWN_MS = 20 * 60 * 60_000;
+const WEEKLY_COOLDOWN_MS = 7 * 24 * 60 * 60_000;
+const MONTHLY_COOLDOWN_MS = 30 * 24 * 60 * 60_000;
 const ROB_COOLDOWN_MS = 10 * 60_000;
 const HEIST_COOLDOWN_MS = 15 * 60_000;
 const LOAN_INTEREST_RATE = 0.1;
@@ -412,6 +448,10 @@ const LOOT_SELL_PRICES: Record<string, number> = {
   'Koi Charm': 280,
   'Dragon Scale': 520,
   'Abyss Pearl': 950,
+  'Rusty Coin': 85,
+  'Old Relic': 220,
+  'Ruby Gem': 480,
+  'Golden Chest': 900,
 };
 
 function formatGold(amount: number): string {
@@ -479,6 +519,12 @@ function normalizePlayer(player: PlayerProfile): PlayerProfile {
     loan: safeInt(player.loan, 0),
     messagesSent: safeInt(player.messagesSent, 0),
     lastChatXpAt: safeInt(player.lastChatXpAt, 0),
+    dailyStreak: safeInt(player.dailyStreak, 0),
+    lastWeekly: safeInt(player.lastWeekly, 0) || undefined,
+    lastMonthly: safeInt(player.lastMonthly, 0) || undefined,
+    lastBeg: safeInt(player.lastBeg, 0) || undefined,
+    lastCrime: safeInt(player.lastCrime, 0) || undefined,
+    lastDig: safeInt(player.lastDig, 0) || undefined,
     coverFile: typeof player.coverFile === 'string' && player.coverFile.trim() ? player.coverFile : undefined,
     joinedAt: player.joinedAt || '2026-11-01T00:00:00Z',
     customName: Boolean(player.customName),
@@ -515,6 +561,12 @@ function parseAmountToken(raw: string | undefined, maxAvailable: number): number
   }
   if (cleaned === 'half') {
     return maxAvailable > 0 ? Math.floor(maxAvailable / 2) : 0;
+  }
+  if (cleaned.endsWith('%')) {
+    const pct = Number(cleaned.slice(0, -1));
+    if (!Number.isFinite(pct) || pct <= 0 || pct > 100 || maxAvailable <= 0) return null;
+    const val = Math.floor((maxAvailable * pct) / 100);
+    return val > 0 ? val : null;
   }
   const match = cleaned.match(/^(\d+(?:\.\d+)?)([km])?$/);
   if (!match) return null;
@@ -888,8 +940,84 @@ async function getYouTubeMeta(url: string): Promise<{ title: string; thumbnail?:
   }
 }
 
-const MAX_PLAY_SECONDS = Number(process.env.PLAY_MAX_SECONDS) || 900; // 15 min default
-const MAX_PLAY_BYTES = 40 * 1024 * 1024;
+const MAX_PLAY_SECONDS = Number(process.env.PLAY_MAX_SECONDS) || 420; // 7 min default to save outbound bandwidth
+const MAX_PLAY_BYTES = Math.max(2, Number(process.env.PLAY_MAX_MB) || 12) * 1024 * 1024;
+const MAX_VIDEO_BYTES = Math.max(2, Number(process.env.VIDEO_MAX_MB) || 15) * 1024 * 1024;
+const PLAY_CACHE_TTL_MS = Math.max(1, Number(process.env.PLAY_CACHE_TTL_HOURS) || 24) * 60 * 60 * 1000;
+const PLAY_CACHE_MAX_BYTES = Math.max(5, Number(process.env.PLAY_CACHE_MAX_MB) || 40) * 1024 * 1024;
+const playDownloads = new Map<string, Promise<DownloadResult>>();
+
+function playCacheDir(): string {
+  return path.join(process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : os.tmpdir(), 'play-cache');
+}
+
+function prunePlayCache(): void {
+  const dir = playCacheDir();
+  if (!fs.existsSync(dir)) return;
+  const now = Date.now();
+  const files = fs.readdirSync(dir).map(name => {
+    const full = path.join(dir, name);
+    try { return { full, stat: fs.statSync(full) }; } catch { return null; }
+  }).filter((entry): entry is { full: string; stat: fs.Stats } => Boolean(entry?.stat.isFile()));
+  for (const entry of files) {
+    if (now - entry.stat.mtimeMs > PLAY_CACHE_TTL_MS) fs.rmSync(entry.full, { force: true });
+  }
+  const current = files.filter(entry => fs.existsSync(entry.full)).sort((a, b) => a.stat.mtimeMs - b.stat.mtimeMs);
+  let total = current.reduce((sum, entry) => sum + entry.stat.size, 0);
+  for (const entry of current) {
+    if (total <= PLAY_CACHE_MAX_BYTES) break;
+    fs.rmSync(entry.full, { force: true });
+    total -= entry.stat.size;
+  }
+}
+
+function cachedAudioCopy(url: string): string | null {
+  const dir = playCacheDir();
+  if (!fs.existsSync(dir)) return null;
+  const key = crypto.createHash('sha256').update(url).digest('hex');
+  const cached = fs.readdirSync(dir).find(name => name.startsWith(`${key}.`));
+  if (!cached) return null;
+  const source = path.join(dir, cached);
+  const stat = fs.statSync(source);
+  if (Date.now() - stat.mtimeMs > PLAY_CACHE_TTL_MS || stat.size <= 0 || stat.size > MAX_PLAY_BYTES) {
+    fs.rmSync(source, { force: true });
+    return null;
+  }
+  const delivery = path.join(os.tmpdir(), `play-${Date.now()}-${Math.random().toString(36).slice(2)}${path.extname(cached)}`);
+  fs.copyFileSync(source, delivery);
+  fs.utimesSync(source, new Date(), new Date());
+  return delivery;
+}
+
+async function getPlayableAudio(url: string, options?: { bin?: string; soundCloud?: boolean }): Promise<DownloadResult> {
+  const cached = cachedAudioCopy(url);
+  if (cached) return { path: cached };
+  const existing = playDownloads.get(url);
+  if (existing) {
+    await existing;
+    const shared = cachedAudioCopy(url);
+    return shared ? { path: shared } : { reason: 'The shared audio download did not complete.' };
+  }
+  const task = (async (): Promise<DownloadResult> => {
+    const result = options?.soundCloud && options.bin
+      ? await runYtDlpOnce(options.bin, url, 'audio', ['--ignore-config'], false, 60_000, false)
+      : await downloadWithYtDlpDetailed(url, 'audio');
+    if (!result.path) return result;
+    try {
+      const dir = playCacheDir();
+      fs.mkdirSync(dir, { recursive: true });
+      const key = crypto.createHash('sha256').update(url).digest('hex');
+      const target = path.join(dir, `${key}${path.extname(result.path) || '.m4a'}`);
+      fs.copyFileSync(result.path, target);
+      prunePlayCache();
+    } catch (err) {
+      console.warn(`[play-cache] could not cache audio: ${err instanceof Error ? err.message : err}`);
+    }
+    return result;
+  })();
+  playDownloads.set(url, task);
+  try { return await task; } finally { playDownloads.delete(url); }
+}
 
 /** Finds yt-dlp, or downloads the standalone Linux binary on first use (no build-step setup needed). */
 let ytDlpReady: Promise<string> | null = null;
@@ -917,8 +1045,8 @@ function ensureYtDlp(): Promise<string> {
         redirect: 'follow',
         signal: AbortSignal.timeout(90_000),
       });
-      if (!res.ok) throw new Error(`Couldn't download yt-dlp (HTTP ${res.status}).`);
-      fs.writeFileSync(target, Buffer.from(await res.arrayBuffer()));
+      if (!res.ok || !res.body) throw new Error(`Couldn't download yt-dlp (HTTP ${res.status}).`);
+      await pipeline(Readable.fromWeb(res.body as any), fs.createWriteStream(target, { mode: 0o755 }));
       fs.chmodSync(target, 0o755);
       if (!(await works(target))) throw new Error('Downloaded yt-dlp but it will not run on this server.');
       console.log(`[yt-dlp] auto-installed at ${target}`);
@@ -966,6 +1094,7 @@ async function searchSoundCloud(bin: string, query: string): Promise<SoundCloudT
 
 export function warmUpYtDlp(): void {
   getCookiesFile();
+  prunePlayCache();
   console.log(`[yt-dlp] cookies: ${cookiesStatus}`);
   ensureYtDlp().catch((err) => console.warn(`[yt-dlp] warm-up failed: ${err instanceof Error ? err.message : err}`));
 }
@@ -1038,14 +1167,13 @@ function runYtDlpOnce(
 ): Promise<DownloadResult & { botCheck?: boolean; badFlag?: boolean }> {
   return new Promise((resolve) => {
     const outBase = path.join(os.tmpdir(), `dl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-    const maxBytes = kind === 'video' ? 30 * 1024 * 1024 : MAX_PLAY_BYTES;
+    const maxBytes = kind === 'video' ? MAX_VIDEO_BYTES : MAX_PLAY_BYTES;
     const args = [
       '-f',
       kind === 'audio'
-        // Audio-only formats first. Never fall back to plain `best` (that is a 720p video, easily 40+ MB for one song);
-        // the last resorts are the smallest combined formats.
-        ? 'bestaudio[ext=m4a][abr<=130]/bestaudio[abr<=130]/bestaudio[filesize<35M]/bestaudio[filesize_approx<35M]/worstaudio/worst[ext=mp4]/worst'
-        : 'b[ext=mp4][height<=720]/b[ext=mp4]/b',
+        // Audio-only formats first (96kbps keeps song files ~2-4MB instead of 10-40MB).
+        ? 'bestaudio[ext=m4a][abr<=96]/bestaudio[abr<=96]/bestaudio[ext=m4a][abr<=130]/bestaudio[abr<=130]/bestaudio[filesize<12M]/bestaudio[filesize_approx<12M]/worstaudio/worst[ext=mp4]/worst'
+        : 'b[ext=mp4][height<=480]/b[ext=mp4][height<=720]/b[ext=mp4]/b',
       '--no-playlist', '--no-warnings', '--no-mtime',
       '--concurrent-fragments', '4', '--http-chunk-size', '10M',
       '--max-filesize', `${Math.round(maxBytes / (1024 * 1024))}M`,
@@ -1295,7 +1423,7 @@ function normalizeCategoryToken(value: string): string {
     .toLowerCase();
 }
 
-function buildMenu(categoryFilter?: string): { caption: string; body: string } {
+function buildMenu(categoryFilter?: string, userName?: string): { caption: string; body: string } {
   const c = botState.config;
   const visible = botState.commands.filter((command) => command.enabled);
   const query = categoryFilter ? normalizeCategoryToken(categoryFilter) : '';
@@ -1314,6 +1442,7 @@ function buildMenu(categoryFilter?: string): { caption: string; body: string } {
     title: c.bannerTitle,
     botName: c.botName,
     prefix: c.prefix,
+    userName,
     groups: COMMAND_CATEGORIES.map((category) => {
       const underDevelopment = category === 'Downloaders';
       return {
@@ -1359,7 +1488,14 @@ function appendAiTurn(playerId: string, userText: string, assistantText: string)
   if (list.length > 16) {
     list.splice(0, list.length - 16);
   }
+  delete botState.aiConversations[playerId];
   botState.aiConversations[playerId] = list;
+  const keys = Object.keys(botState.aiConversations);
+  if (keys.length > 60) {
+    for (const staleKey of keys.slice(0, keys.length - 60)) {
+      delete botState.aiConversations[staleKey];
+    }
+  }
 }
 
 function savePlayerMemory(playerId: string, rawNote: string): boolean {
@@ -1633,15 +1769,15 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
     }
 
     const DEDICATED_XP_COMMANDS = new Set([
-      'work', 'fish', 'daily', 'card', 'rc', 'sc', 'claim', 'use', 'rob', 'heist',
-      'slots', 'cf', 'dice', 'db', 'dp', 'roulette', 'horse', 'rr', 'gamble', 'bj',
-      'aquiz', 'c4', 'wcg', 'chess', 'enter', 'pmenu',
+      'work', 'beg', 'crime', 'fish', 'dig', 'daily', 'weekly', 'monthly', 'card', 'rc', 'sc', 'claim', 'use', 'rob', 'heist',
+      'slots', 'cf', 'dice', 'db', 'dp', 'roulette', 'horse', 'rr', 'gamble', 'bj', 'highlow', 'crash',
+      'aquiz', 'c4', 'wcg', 'hangman', 'riddle', 'mathquiz', 'guessnumber', 'chess', 'enter', 'pmenu',
     ]);
     const PASSIVE_EXEMPT_COMMANDS = new Set([
       'menu', 'help', 'p', 'profile', 'xp', 'level', 'rank', 'setpp', 'setcover',
       'edit', 'bio', 'setage', 'rename', 'setxp', 'bal', 'balance', 'inv', 'inventory',
-      'rich', 'richg', 'lb', 'leaderboard', 'stlb', 'myshame', 'mycds', 'transactions',
-      'rules', 'support', 'community', 'addbot', 'test', 'stats', 'bots', 'url', 'otp', 'owner', 'mods', 'mem', 'memories',
+      'rich', 'richg', 'topmoney', 'topbank', 'lb', 'leaderboard', 'stlb', 'myshame', 'mycds', 'transactions',
+      'rules', 'support', 'community', 'addbot', 'test', 'ping', 'stats', 'bots', 'url', 'otp', 'owner', 'mods', 'mem', 'memories', 'warnings',
     ]);
 
     if (CARD_BATTLE_COMMANDS.has(cmdDef.name)) {
@@ -1672,7 +1808,7 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
         for (const side of visual.sides) side.id = labelFn(side.id);
         if (visual.winner) visual.winner = labelFn(visual.winner);
         for (const event of visual.events || []) if (event.winner) event.winner = labelFn(event.winner);
-        return cardBattleRenderer.renderBattle(visual, { effectsEnabled: Boolean(draft.settings?.effectsEnabled) });
+        return (cardBattleRenderer.renderBattleFast || cardBattleRenderer.renderBattle)(visual, { effectsEnabled: Boolean(draft.settings?.effectsEnabled) });
       };
       reply = { text: result.text, mentions: result.mentions, handler: 'Card Battle' };
       try {
@@ -1711,10 +1847,14 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
       return reply;
     }
 
+    const isAllShortcut = ['depall', 'depositall', 'wdall', 'withdrawall'].includes(rawCmd.toLowerCase()) && restTokens.length === 0;
+    const effectiveArgs = isAllShortcut ? ['all'] : restTokens;
+    const effectiveArgStr = effectiveArgs.join(' ').trim();
+
     reply = await executeBuiltInCommand(
       cmdDef.name,
-      restTokens,
-      argStr,
+      effectiveArgs,
+      effectiveArgStr,
       player,
       params.chatMode,
       params.quotedText,
@@ -1802,10 +1942,12 @@ async function executeBuiltInCommand(
   aiContext?: IncomingParams
 ): Promise<BotReplyPayload> {
   const p = botState.config.prefix;
+  const cmdStartedAt = Date.now();
+  const uptimeMs = Math.max(1000, Date.now() - (Date.parse(botState.stats.startedAt) || Date.now()));
 
   // ── GENERAL ──
   if (cmd === 'menu' || cmd === 'help') {
-    const menu = buildMenu(argStr);
+    const menu = buildMenu(argStr, player.name);
     const singleMessage = menu.body.length <= 1000;
     return {
       text: menu.body,
@@ -1821,7 +1963,14 @@ async function executeBuiltInCommand(
     };
   }
   if (cmd === 'rules') {
-    return { text: `*📜 ${botState.config.botName} Rules*\n\n${botState.config.rulesText}`, handler: 'General' };
+    return {
+      text: formatDesignERail({
+        title: `📜 ${botState.config.botName} RULES`,
+        rows: botState.config.rulesText.split('\n').filter(Boolean).map((line) => ({ text: line })),
+        footer: `Follow the rules in ${botState.groupSettings.groupName}`,
+      }),
+      handler: 'General',
+    };
   }
   if (cmd === 'support') {
     return {
@@ -1831,7 +1980,14 @@ async function executeBuiltInCommand(
   }
   if (cmd === 'community') {
     return {
-      text: `*🌐 ${botState.config.bannerTitle} Official Community*\n${botState.config.communityInfo}\n\nActive Group: *${botState.groupSettings.groupName}*`,
+      text: formatDesignERail({
+        title: `🌐 ${botState.config.bannerTitle} COMMUNITY`,
+        rows: [
+          { text: botState.config.communityInfo },
+          { label: 'Active Group', value: botState.groupSettings.groupName },
+        ],
+        footer: `${p}rules · ${p}mods · ${p}guilds`,
+      }),
       handler: 'General',
     };
   }
@@ -1841,10 +1997,13 @@ async function executeBuiltInCommand(
       handler: 'General',
     };
   }
-  if (cmd === 'test') {
+  if (cmd === 'test' || cmd === 'ping') {
+    const latency = Math.max(1, Date.now() - cmdStartedAt);
     return {
       text: [
-        `*⚡ ${botState.config.botName} Online*`,
+        cmd === 'ping' ? `*🏓 PONG! — ${botState.config.botName} Online*` : `*⚡ ${botState.config.botName} Online*`,
+        `┣ Latency: *${latency}ms*`,
+        `┣ Uptime: *${formatDuration(uptimeMs)}*`,
         `┣ Prefix: \`${p}\``,
         `┣ Community: ${botState.config.bannerTitle}`,
         `┣ Groq AI: ${hasGroqKey() ? 'Key configured' : 'Key missing'}`,
@@ -1854,14 +2013,18 @@ async function executeBuiltInCommand(
     };
   }
   if (cmd === 'stats') {
-    const playerCount = Object.keys(botState.players).length;
+    const allPlayers = Object.values(botState.players);
+    const playerCount = allPlayers.length;
     const enabledCount = botState.commands.filter((c) => c.enabled).length;
+    const totalGold = allPlayers.reduce((sum, u) => sum + u.wallet + u.bank, 0);
     return {
       text: [
         `*📊 ${botState.config.botName} Runtime Stats*`,
+        `┣ Uptime: *${formatDuration(uptimeMs)}*`,
         `┣ Enabled Commands: *${enabledCount}/${botState.commands.length}*`,
         `┣ Registered Players: *${playerCount}*`,
-        `┣ Commands Processed: *${botState.stats.totalCommands}*`,
+        `┣ Commands Processed: *${botState.stats.totalCommands.toLocaleString()}*`,
+        `┣ Gold Pool: *${formatGold(totalGold)}*`,
         `┗━━━━━━━━━━━`,
       ].join('\n'),
       handler: 'Telemetry',
@@ -1884,13 +2047,19 @@ async function executeBuiltInCommand(
   if (cmd === 'mods') {
     const admins = Object.values(botState.players).filter((user) => user.role === 'owner' || user.role === 'admin');
     const moderators = botState.groupSettings.moderatorNumbers;
+    const rows: Array<{ text: string }> = [
+      ...admins.map((user) => ({
+        text: `${user.role === 'owner' ? '👑' : '🛡️'} ${user.name} (${user.role.toUpperCase()})`,
+      })),
+      ...moderators.map((number) => ({ text: `💠 +${number} (MODERATOR)` })),
+    ];
+    if (rows.length === 0) rows.push({ text: 'No moderators configured yet.' });
     return {
-      text: [
-        '*Pieck team*',
-        ...admins.map((user) => `• ${user.name}  —  ${user.role}`),
-        ...moderators.map((number) => `• +${number}  —  moderator`),
-        moderators.length === 0 ? '_No additional moderators._' : '',
-      ].filter(Boolean).join('\n'),
+      text: formatDesignERail({
+        title: `👑 ${botState.config.botName} TEAM & MODERATORS`,
+        rows,
+        footer: 'Please avoid spamming moderators in DMs',
+      }),
       handler: 'Moderation',
     };
   }
@@ -2567,7 +2736,7 @@ async function executeBuiltInCommand(
     const remaining = WORK_COOLDOWN_MS - (Date.now() - (player.lastWork || 0));
     if (remaining > 0) {
       return {
-        text: `You already completed a guild shift. Rest for *${formatDuration(remaining)}*.`,
+        text: `⏳ Shift cooldown! You already completed a guild shift. Rest for *${formatDuration(remaining)}*.`,
         handler: 'Economy',
         status: 'blocked',
       };
@@ -2578,10 +2747,12 @@ async function executeBuiltInCommand(
       'Ramen Stand Assistant',
       'Dungeon Supply Porter',
       'Scout Regiment Messenger',
+      'Guild Bounty Receptionist',
+      'Magic Crystal Blacksmith',
     ];
     const job = jobs[Math.floor(Math.random() * jobs.length)];
-    const levelBonus = Math.min(150, player.level * 5);
-    const earned = 200 + Math.floor(Math.random() * 151) + levelBonus;
+    const levelBonus = Math.min(200, player.level * 6);
+    const earned = 220 + Math.floor(Math.random() * 181) + levelBonus;
     player.lastWork = Date.now();
     player.wallet += earned;
     awardXp(player, 35);
@@ -2602,11 +2773,102 @@ async function executeBuiltInCommand(
     };
   }
 
+  if (cmd === 'beg') {
+    const remaining = BEG_COOLDOWN_MS - (Date.now() - (player.lastBeg || 0));
+    if (remaining > 0) {
+      return {
+        text: `⏳ Wait *${formatDuration(remaining)}* before begging in the plaza again.`,
+        handler: 'Economy',
+        status: 'blocked',
+      };
+    }
+    player.lastBeg = Date.now();
+    const success = Math.random() < 0.72 + (hasLuckBoost(player) ? 0.06 : 0);
+    if (!success) {
+      const rejections = [
+        'Kazuma walked past and told you to take a guild quest instead.',
+        'A merchant tossed you a wrapper instead of Gold. Better luck next time!',
+        'The plaza guards cleared the street. You earned nothing this time.',
+      ];
+      return {
+        text: `😔 ${rejections[Math.floor(Math.random() * rejections.length)]}`,
+        handler: 'Economy',
+      };
+    }
+    const donors = ['Kind Adventurer', 'Ramen Chef', 'Guild Receptionist', 'Passing Noble', 'Wandering Bard'];
+    const donor = donors[Math.floor(Math.random() * donors.length)];
+    const earned = 45 + Math.floor(Math.random() * 136);
+    player.wallet += earned;
+    awardXp(player, 12);
+    addTransaction(player, `Begged from ${donor}`, earned);
+    return {
+      text: formatDesignERail({
+        title: '🙏 PLAZA KINDNESS',
+        rows: [
+          { text: `${donor} tossed you a pouch of Gold!` },
+          { label: 'Earned', value: `+${formatGold(earned)}` },
+          { label: 'XP', value: '+12 XP' },
+          { label: 'Wallet', value: formatGold(player.wallet) },
+        ],
+        footer: `Earn more with ${p}work · ${p}dig · ${p}fish`,
+      }),
+      handler: 'Economy',
+    };
+  }
+
+  if (cmd === 'crime') {
+    const remaining = CRIME_COOLDOWN_MS - (Date.now() - (player.lastCrime || 0));
+    if (remaining > 0) {
+      return {
+        text: `⏳ Heat is still high! Lay low for *${formatDuration(remaining)}* before attempting *${p}crime*.`,
+        handler: 'Economy',
+        status: 'blocked',
+      };
+    }
+    player.lastCrime = Date.now();
+    const success = Math.random() < (hasLuckBoost(player) ? 0.64 : 0.58);
+    if (success) {
+      const capers = [
+        'smuggled rare mana potions past customs',
+        'cracked a rigged tavern dice table',
+        'picked the lock on a syndicate courier chest',
+        'collected unpaid guild protection fees',
+      ];
+      const caper = capers[Math.floor(Math.random() * capers.length)];
+      const earned = 260 + Math.floor(Math.random() * 591);
+      player.wallet += earned;
+      awardXp(player, 30);
+      addTransaction(player, 'Street Crime Payout', earned);
+      return {
+        text: formatDesignERail({
+          title: '🕶️ CRIME SUCCESSFUL',
+          rows: [
+            { text: `You ${caper}.` },
+            { label: 'Earned', value: `+${formatGold(earned)}` },
+            { label: 'XP', value: '+30 XP' },
+            { label: 'Wallet', value: formatGold(player.wallet) },
+          ],
+          footer: `Deposit safely with ${p}dep all`,
+        }),
+        handler: 'Economy',
+      };
+    }
+    const fine = Math.min(player.wallet, 180 + Math.floor(Math.random() * 171));
+    player.wallet -= fine;
+    player.shamePoints += 1;
+    awardXp(player, 10);
+    if (fine > 0) addTransaction(player, 'Crime Arrest Fine', -fine);
+    return {
+      text: `👮 *Busted!* The city watch caught you mid-caper! Paid *${formatGold(fine)}* in fines and gained +1 Shame Point. (+10 XP)\nWallet: *${formatGold(player.wallet)}*`,
+      handler: 'Economy',
+    };
+  }
+
   if (cmd === 'fish') {
     const remaining = FISH_COOLDOWN_MS - (Date.now() - (player.lastFish || 0));
     if (remaining > 0) {
       return {
-        text: `The water is still. Try again in *${formatDuration(remaining)}*.`,
+        text: `⏳ The water is still. Try again in *${formatDuration(remaining)}*.`,
         imageUrl: await fetchSfwAnimeImage('smile'),
         handler: 'Fishing',
         status: 'blocked',
@@ -2647,26 +2909,79 @@ async function executeBuiltInCommand(
     };
   }
 
-  if (cmd === 'daily') {
-    const remaining = DAILY_COOLDOWN_MS - (Date.now() - (player.lastDaily || 0));
+  if (cmd === 'dig') {
+    const remaining = DIG_COOLDOWN_MS - (Date.now() - (player.lastDig || 0));
     if (remaining > 0) {
       return {
-        text: `Daily reward already claimed. Return in *${formatDuration(remaining)}*.`,
+        text: `⏳ Your shovel needs a break! Try *${p}dig* again in *${formatDuration(remaining)}*.`,
         handler: 'Economy',
         status: 'blocked',
       };
     }
-    const reward = botState.config.dailyReward;
+    player.lastDig = Date.now();
+    const finds = [
+      { name: 'Dusty Coin Pouch', gold: 140, item: 'Rusty Coin', xp: 15 },
+      { name: 'Buried Shrine Relic', gold: 320, item: 'Old Relic', xp: 25 },
+      { name: 'Sparkling Ruby Vein', gold: 640, item: 'Ruby Gem', xp: 35 },
+      { name: 'Ancient Dungeon Chest', gold: 1200, item: 'Golden Chest', xp: 50 },
+    ];
+    const luckEdge = hasLuckBoost(player) ? 0.05 : 0;
+    const roll = Math.min(0.999, Math.random() + luckEdge);
+    if (roll < 0.14) {
+      awardXp(player, 10);
+      return {
+        text: `⛏️ You dug up a grumpy mole and some wet dirt... nothing valuable this time. (+10 XP)`,
+        handler: 'Economy',
+      };
+    }
+    const idx = roll > 0.96 ? 3 : roll > 0.8 ? 2 : roll > 0.45 ? 1 : 0;
+    const found = finds[idx];
+    player.wallet += found.gold;
+    player.inventory[found.item] = (player.inventory[found.item] || 0) + 1;
+    awardXp(player, found.xp);
+    addTransaction(player, `Dig (${found.name})`, found.gold);
+    return {
+      text: formatDesignERail({
+        title: '⛏️ TREASURE UNEARTHED',
+        rows: [
+          { label: 'Treasure', value: found.name },
+          { label: 'Earned', value: `+${formatGold(found.gold)}` },
+          { label: 'Item', value: found.item },
+          { label: 'XP', value: `+${found.xp} XP` },
+          { label: 'Wallet', value: formatGold(player.wallet) },
+        ],
+        footer: `Sell treasures with ${p}sell ${found.item}`,
+      }),
+      handler: 'Economy',
+    };
+  }
+
+  if (cmd === 'daily') {
+    const now = Date.now();
+    const remaining = DAILY_COOLDOWN_MS - (now - (player.lastDaily || 0));
+    if (remaining > 0) {
+      return {
+        text: `⏳ Daily reward already claimed. Return in *${formatDuration(remaining)}*.`,
+        handler: 'Economy',
+        status: 'blocked',
+      };
+    }
+    const withinStreakWindow = Boolean(player.lastDaily && now - player.lastDaily <= 48 * 60 * 60_000);
+    const streak = withinStreakWindow ? (player.dailyStreak || 0) + 1 : 1;
+    const streakBonus = Math.min(streak - 1, 14) * 100;
+    const reward = botState.config.dailyReward + streakBonus;
+    player.dailyStreak = streak;
     player.wallet += reward;
     player.orbs += 3;
     player.stardust += 120;
     awardXp(player, 60);
-    player.lastDaily = Date.now();
-    addTransaction(player, 'Daily reward', reward);
+    player.lastDaily = now;
+    addTransaction(player, `Daily reward (Streak ${streak})`, reward);
     return {
       text: [
         '*Daily reward*',
-        `Gold  •  +${formatGold(reward)}`,
+        `Gold  •  +${formatGold(reward)}${streakBonus > 0 ? ` (+${formatGold(streakBonus)} streak)` : ''}`,
+        `Streak  •  🔥 ${streak} day${streak === 1 ? '' : 's'}`,
         'Orbs  •  +3',
         'Stardust  •  +120',
         'XP  •  +60',
@@ -2678,11 +2993,77 @@ async function executeBuiltInCommand(
     };
   }
 
+  if (cmd === 'weekly') {
+    const now = Date.now();
+    const remaining = WEEKLY_COOLDOWN_MS - (now - (player.lastWeekly || 0));
+    if (remaining > 0) {
+      return {
+        text: `⏳ Weekly reward already claimed. Return in *${formatDuration(remaining)}*.`,
+        handler: 'Economy',
+        status: 'blocked',
+      };
+    }
+    const reward = 4500 + Math.floor(Math.random() * 1501);
+    player.lastWeekly = now;
+    player.wallet += reward;
+    player.orbs += 6;
+    player.stardust += 300;
+    awardXp(player, 140);
+    addTransaction(player, 'Weekly Gold Stipend', reward);
+    return {
+      text: formatDesignERail({
+        title: '📆 WEEKLY REWARD',
+        rows: [
+          { label: 'Gold', value: `+${formatGold(reward)}` },
+          { label: 'Orbs', value: '+6' },
+          { label: 'Stardust', value: '+300' },
+          { label: 'XP', value: '+140 XP' },
+          { label: 'Wallet', value: formatGold(player.wallet) },
+        ],
+        footer: `Check all timers with ${p}cds`,
+      }),
+      handler: 'Economy',
+    };
+  }
+
+  if (cmd === 'monthly') {
+    const now = Date.now();
+    const remaining = MONTHLY_COOLDOWN_MS - (now - (player.lastMonthly || 0));
+    if (remaining > 0) {
+      return {
+        text: `⏳ Monthly reward already claimed. Return in *${formatDuration(remaining)}*.`,
+        handler: 'Economy',
+        status: 'blocked',
+      };
+    }
+    const reward = 16_000 + Math.floor(Math.random() * 4001);
+    player.lastMonthly = now;
+    player.wallet += reward;
+    player.orbs += 15;
+    player.stardust += 900;
+    awardXp(player, 350);
+    addTransaction(player, 'Monthly Guild Chest', reward);
+    return {
+      text: formatDesignERail({
+        title: '🗓️ MONTHLY REWARD',
+        rows: [
+          { label: 'Gold', value: `+${formatGold(reward)}` },
+          { label: 'Orbs', value: '+15' },
+          { label: 'Stardust', value: '+900' },
+          { label: 'XP', value: '+350 XP' },
+          { label: 'Wallet', value: formatGold(player.wallet) },
+        ],
+        footer: `Deposit safely with ${p}dep all`,
+      }),
+      handler: 'Economy',
+    };
+  }
+
   if (cmd === 'dep' || cmd === 'deposit') {
     const amt = parseAmountToken(argStr, player.wallet);
     if (amt === null || amt <= 0 || amt > player.wallet) {
       return {
-        text: `Specify a valid deposit amount up to *${formatGold(player.wallet)}* (or *${p}dep all*).`,
+        text: `Specify a valid deposit amount up to *${formatGold(player.wallet)}* (supports *all*, *half*, *50%*, *1k*).`,
         handler: 'Economy',
       };
     }
@@ -2690,7 +3071,15 @@ async function executeBuiltInCommand(
     player.bank += amt;
     addTransaction(player, 'Bank Deposit', -amt);
     return {
-      text: `🏦 Deposited *${formatGold(amt)}* into your bank.\nWallet: ${formatGold(player.wallet)} · Bank: ${formatGold(player.bank)}`,
+      text: formatDesignERail({
+        title: '🏦 BANK DEPOSIT',
+        rows: [
+          { label: 'Deposited', value: formatGold(amt), dividerAfter: true },
+          { label: 'Wallet', value: formatGold(player.wallet) },
+          { label: 'Bank', value: formatGold(player.bank) },
+        ],
+        footer: `Withdraw anytime with ${p}wd <amount|all|50%>`,
+      }),
       handler: 'Economy',
     };
   }
@@ -2699,7 +3088,7 @@ async function executeBuiltInCommand(
     const amt = parseAmountToken(argStr, player.bank);
     if (amt === null || amt <= 0 || amt > player.bank) {
       return {
-        text: `Specify a valid withdrawal amount up to *${formatGold(player.bank)}* (or *${p}wd all*).`,
+        text: `Specify a valid withdrawal amount up to *${formatGold(player.bank)}* (supports *all*, *half*, *50%*, *1k*).`,
         handler: 'Economy',
       };
     }
@@ -2707,13 +3096,24 @@ async function executeBuiltInCommand(
     player.wallet += amt;
     addTransaction(player, 'Bank Withdrawal', amt);
     return {
-      text: `💵 Withdrew *${formatGold(amt)}* to your wallet.\nWallet: ${formatGold(player.wallet)} · Bank: ${formatGold(player.bank)}`,
+      text: formatDesignERail({
+        title: '💵 BANK WITHDRAWAL',
+        rows: [
+          { label: 'Withdrew', value: formatGold(amt), dividerAfter: true },
+          { label: 'Wallet', value: formatGold(player.wallet) },
+          { label: 'Bank', value: formatGold(player.bank) },
+        ],
+        footer: `Deposit anytime with ${p}dep <amount|all|50%>`,
+      }),
       handler: 'Economy',
     };
   }
 
   if (cmd === 'donate' || cmd === 'pay') {
-    const [targetRaw = '', amtRaw = ''] = args;
+    const [firstArg = '', secondArg = ''] = args;
+    const firstIsMention = firstArg.startsWith('@');
+    const targetRaw = firstIsMention ? firstArg : secondArg.startsWith('@') ? secondArg : firstArg;
+    const amtRaw = firstIsMention ? secondArg : secondArg.startsWith('@') ? firstArg : secondArg;
     const recipient = source === 'baileys'
       ? (aiContext?.hasTargetMention ? aiContext.targetAccountIds?.map(id => botState.players[id]).find(Boolean) : undefined)
       : findPlayerTarget(targetRaw);
@@ -2741,7 +3141,14 @@ async function executeBuiltInCommand(
     addTransaction(player, `Sent to ${recipient.name}`, -amt);
     addTransaction(recipient, `Received from ${player.name}`, amt);
     return {
-      text: `🤝 *${player.name}* sent *${formatGold(amt)}* to *@${recipient.name}*.\nYour Wallet: *${formatGold(player.wallet)}*`,
+      text: formatDesignERail({
+        title: '💸 PAYMENT SENT',
+        rows: [
+          { label: 'Sent', value: `${formatGold(amt)} → ${recipient.name}`, dividerAfter: true },
+          { label: 'Wallet', value: formatGold(player.wallet) },
+        ],
+        footer: `Check history with ${p}transactions`,
+      }),
       handler: 'Economy',
     };
   }
@@ -2855,6 +3262,8 @@ async function executeBuiltInCommand(
   }
 
   if (cmd === 'xp' || cmd === 'level' || cmd === 'rank') {
+    const allPlayers = Object.values(botState.players);
+    const globalRank = allPlayers.filter((u) => u.xp > player.xp).length + 1;
     const xpInfo = getLevelXpProgress(player.xp, player.level);
     const filledBlocks = Math.round(xpInfo.ratio * 10);
     const bar = `${'█'.repeat(filledBlocks)}${'░'.repeat(10 - filledBlocks)}`;
@@ -2867,11 +3276,12 @@ async function executeBuiltInCommand(
         rows: [
           { label: 'Player', value: player.customName ? player.name : 'Unset' },
           { label: 'Level', value: `Lv. ${player.level} (${rank})` },
+          { label: 'Global Rank', value: `#${globalRank} of ${allPlayers.length}` },
           { label: 'Progress', value: `[${bar}] ${xpInfo.current}/${xpInfo.needed} XP (${pct}%)` },
           { label: 'Total XP', value: `${player.xp.toLocaleString()} XP` },
           { label: 'Next Level', value: `${remainingToNext.toLocaleString()} XP needed` },
         ],
-        footer: `Earn XP by playing: ${p}work · ${p}daily · ${p}fish · ${p}claim · ${p}tower · ${p}aquiz`,
+        footer: `Earn XP by playing: ${p}work · ${p}daily · ${p}fish · ${p}dig · ${p}aquiz`,
       }),
       handler: 'Profile',
     };
@@ -2964,12 +3374,14 @@ async function executeBuiltInCommand(
     };
   }
 
-  if (cmd === 'rich' || cmd === 'richg' || cmd === 'lb' || cmd === 'leaderboard' || cmd === 'shame') {
+  if (cmd === 'rich' || cmd === 'richg' || cmd === 'topmoney' || cmd === 'topbank' || cmd === 'lb' || cmd === 'leaderboard' || cmd === 'shame') {
     const allPlayers = Object.values(botState.players);
-    const list = cmd === 'richg' ? allPlayers.filter((u) => u.messagesSent > 0 || u.wallet + u.bank > 0) : allPlayers;
+    const list = cmd === 'richg' ? allPlayers.filter((u) => u.messagesSent > 0 || u.wallet + u.bank > 0) : [...allPlayers];
     const sorted = list.sort((a, b) => {
       if (cmd === 'shame') return b.shamePoints - a.shamePoints;
       if (cmd === 'lb' || cmd === 'leaderboard') return b.xp - a.xp;
+      if (cmd === 'topmoney') return b.wallet - a.wallet;
+      if (cmd === 'topbank') return b.bank - a.bank;
       return netWorthOf(b) - netWorthOf(a);
     });
     const title =
@@ -2977,21 +3389,35 @@ async function executeBuiltInCommand(
         ? 'Hall of Shame'
         : cmd === 'lb' || cmd === 'leaderboard'
         ? 'XP Leaderboard'
+        : cmd === 'topmoney'
+        ? 'Top Wallets (Gold)'
+        : cmd === 'topbank'
+        ? 'Top Bank Vaults (Gold)'
         : cmd === 'richg'
         ? 'Group Richest Players'
         : 'Global Richest Players';
+    const medals = ['🥇', '🥈', '🥉'];
+    const rows = sorted.slice(0, 10).map((u, i) => {
+      const metric =
+        cmd === 'shame'
+          ? `${u.shamePoints} shame`
+          : cmd === 'lb' || cmd === 'leaderboard'
+          ? `Lv.${u.level} (${u.xp.toLocaleString()} XP)`
+          : cmd === 'topmoney'
+          ? formatGold(u.wallet)
+          : cmd === 'topbank'
+          ? formatGold(u.bank)
+          : formatGold(netWorthOf(u));
+      const badge = medals[i] || `${i + 1}.`;
+      return { text: `${badge} ${u.name} — ${metric}` };
+    });
+    const myRank = sorted.findIndex((u) => u.id === player.id) + 1;
     return {
-      text: `*🏆 ${title}*\n${sorted
-        .map((u, i) => {
-          const metric =
-            cmd === 'shame'
-              ? `${u.shamePoints} shame`
-              : cmd === 'lb' || cmd === 'leaderboard'
-              ? `Lv.${u.level} (${u.xp} XP)`
-              : formatGold(netWorthOf(u));
-          return `${i + 1}. *${u.name}* — ${metric}`;
-        })
-        .join('\n')}`,
+      text: formatDesignERail({
+        title: `🏆 ${title}`,
+        rows: rows.length > 0 ? rows : [{ text: 'No players ranked yet.' }],
+        footer: myRank > 0 ? `Your rank: #${myRank} of ${sorted.length}` : undefined,
+      }),
       handler: 'Leaderboards',
     };
   }
@@ -3306,19 +3732,30 @@ async function executeBuiltInCommand(
     const now = Date.now();
     const cdLabel = (last: number | undefined, cdMs: number) => {
       const rem = cdMs - (now - (last || 0));
-      return rem > 0 ? formatDuration(rem) : 'Ready';
+      return rem > 0 ? `⏳ ${formatDuration(rem)}` : '✅ Ready';
     };
-    const lines = [
-      `⏱️ *Cooldowns (${player.name})*`,
-      `• Daily: *${cdLabel(player.lastDaily, DAILY_COOLDOWN_MS)}*`,
-      `• Work: *${cdLabel(player.lastWork, WORK_COOLDOWN_MS)}*`,
-      `• Fish: *${cdLabel(player.lastFish, FISH_COOLDOWN_MS)}*`,
-      `• Rob: *${cdLabel(player.lastRob, ROB_COOLDOWN_MS)}*`,
-      `• Heist: *${cdLabel(player.lastHeist, HEIST_COOLDOWN_MS)}*`,
-      `• Luck Potion: *${hasLuckBoost(player) ? formatDuration((player.luckBoostUntil || 0) - now) : 'Inactive'}*`,
-      `• Rob Shield: *${hasRobShield(player) ? formatDuration((player.robShieldUntil || 0) - now) : 'Inactive'}*`,
-    ];
-    return { text: lines.join('\n'), handler: 'Economy' };
+    const streak = player.dailyStreak || 0;
+    return {
+      text: formatDesignERail({
+        title: `⏱️ COOLDOWNS (${player.name})`,
+        rows: [
+          { label: 'Daily', value: `${cdLabel(player.lastDaily, DAILY_COOLDOWN_MS)}${streak > 0 ? ` (🔥 ${streak}d)` : ''}` },
+          { label: 'Weekly', value: cdLabel(player.lastWeekly, WEEKLY_COOLDOWN_MS) },
+          { label: 'Monthly', value: cdLabel(player.lastMonthly, MONTHLY_COOLDOWN_MS) },
+          { label: 'Work', value: cdLabel(player.lastWork, WORK_COOLDOWN_MS) },
+          { label: 'Beg', value: cdLabel(player.lastBeg, BEG_COOLDOWN_MS) },
+          { label: 'Crime', value: cdLabel(player.lastCrime, CRIME_COOLDOWN_MS) },
+          { label: 'Fish', value: cdLabel(player.lastFish, FISH_COOLDOWN_MS) },
+          { label: 'Dig', value: cdLabel(player.lastDig, DIG_COOLDOWN_MS) },
+          { label: 'Rob', value: cdLabel(player.lastRob, ROB_COOLDOWN_MS) },
+          { label: 'Heist', value: cdLabel(player.lastHeist, HEIST_COOLDOWN_MS), dividerAfter: true },
+          { label: 'Luck Potion', value: hasLuckBoost(player) ? `🍀 ${formatDuration((player.luckBoostUntil || 0) - now)}` : 'Inactive' },
+          { label: 'Rob Shield', value: hasRobShield(player) ? `🛡️ ${formatDuration((player.robShieldUntil || 0) - now)}` : 'Inactive' },
+        ],
+        footer: `Use ${p}shop to buy Luck Potions & Rob Shields`,
+      }),
+      handler: 'Economy',
+    };
   }
 
   if (cmd === 'afk') {
@@ -3413,7 +3850,10 @@ async function executeBuiltInCommand(
   }
 
   if (cmd === 'roast') {
-    const target = argStr || player.name;
+    const mentionedTarget = source === 'baileys'
+      ? aiContext?.targetAccountIds?.map((id) => botState.players[id]).find(Boolean)?.name
+      : argStr ? findPlayerTarget(argStr.replace(/^@/, ''))?.name : undefined;
+    const target = mentionedTarget || argStr.replace(/^@/, '').trim() || player.name;
     if (hasGroqKey()) {
       botState.stats.totalAiCalls += 1;
       const roast = await askGroqText(
@@ -3422,7 +3862,14 @@ async function executeBuiltInCommand(
       );
       return { text: roast, handler: 'Groq AI (Roast)' };
     }
-    return { text: `*${target}*, your pull luck is so tragic even Aqua feels sorry for your gacha deck.`, handler: 'Fun' };
+    const roasts = [
+      `*${target}*, your pull luck is so tragic even Aqua feels sorry for your gacha deck.`,
+      `*${target}*, you're like a filler episode — everyone skips straight to the end.`,
+      `*${target}*, you have your entire life to save Gold, why gamble it all on one coinflip today?`,
+      `*${target}*, if strategy were an anime power, you'd still be waiting for your training arc.`,
+      `*${target}*, even Kazuma steals better loot than your last heist.`,
+    ];
+    return { text: `🔥 ${roasts[Math.floor(Math.random() * roasts.length)]}`, handler: 'Fun' };
   }
 
   // ── GAMBLE ──
@@ -3678,6 +4125,90 @@ async function executeBuiltInCommand(
     };
   }
 
+  if (cmd === 'highlow') {
+    if (player.wallet < MIN_WAGER) {
+      return { text: `You need at least *${formatGold(MIN_WAGER)}* in your wallet to play *${p}highlow*.`, handler: 'Gamble', status: 'error' };
+    }
+    const a0 = (args[0] || '').toLowerCase();
+    const a1 = (args[1] || '').toLowerCase();
+    const guessFirst = a0 === 'high' || a0 === 'low' || a0 === 'h' || a0 === 'l';
+    const rawGuess = guessFirst ? a0 : a1;
+    const rawBet = guessFirst ? args[1] : args[0];
+    const guess = rawGuess === 'high' || rawGuess === 'h' ? 'high' : rawGuess === 'low' || rawGuess === 'l' ? 'low' : null;
+    const bet = parseAmountToken(rawBet, Math.min(player.wallet, MAX_WAGER));
+    if (!guess || bet === null || bet < MIN_WAGER || bet > MAX_WAGER || bet > player.wallet) {
+      return {
+        text: `Usage: *${p}highlow <amount> <high|low>* (${MIN_WAGER}–${MAX_WAGER.toLocaleString()} Gold, wallet: ${formatGold(player.wallet)}).`,
+        handler: 'Gamble',
+        status: 'error',
+      };
+    }
+    const cardLabel = (n: number) => (n === 1 ? 'A (1)' : n === 11 ? 'J (11)' : n === 12 ? 'Q (12)' : n === 13 ? 'K (13)' : `${n}`);
+    const first = Math.floor(Math.random() * 13) + 1;
+    let next = Math.floor(Math.random() * 13) + 1;
+    const isWin = (n: number) => (guess === 'high' && n > first) || (guess === 'low' && n < first);
+    if (hasLuckBoost(player) && !isWin(next) && next !== first && Math.random() < 0.04) {
+      next = Math.floor(Math.random() * 13) + 1;
+    }
+    const tie = next === first;
+    const won = isWin(next);
+    const delta = tie ? 0 : won ? bet : -bet;
+    player.wallet += delta;
+    const xpGain = won ? 20 : 8;
+    awardXp(player, xpGain);
+    if (delta !== 0) addTransaction(player, `High-Low (${guess})`, delta);
+    return {
+      text: formatDesignERail({
+        title: '🃏 HIGH-LOW',
+        rows: [
+          { label: 'First Card', value: cardLabel(first) },
+          { label: 'Your Call', value: guess.toUpperCase() },
+          { label: 'Next Card', value: cardLabel(next), dividerAfter: true },
+          { label: 'Result', value: tie ? '🤝 Tie — wager returned' : won ? `✅ +${formatGold(bet)} (+${xpGain} XP)` : `❌ -${formatGold(bet)} (+${xpGain} XP)` },
+          { label: 'Wallet', value: formatGold(player.wallet) },
+        ],
+      }),
+      handler: 'Gamble',
+      buttons: [{ id: 'hl_again', label: `Play ${guess.toUpperCase()} (${bet})`, command: `${p}highlow ${bet} ${guess}` }],
+    };
+  }
+
+  if (cmd === 'crash') {
+    if (player.wallet < MIN_WAGER) {
+      return { text: `You need at least *${formatGold(MIN_WAGER)}* in your wallet to play *${p}crash*.`, handler: 'Gamble', status: 'error' };
+    }
+    const bet = parseAmountToken(args[0], Math.min(player.wallet, MAX_WAGER));
+    if (bet === null || bet < MIN_WAGER || bet > MAX_WAGER || bet > player.wallet) {
+      return {
+        text: `Usage: *${p}crash <amount>* (${MIN_WAGER}–${MAX_WAGER.toLocaleString()} Gold, wallet: ${formatGold(player.wallet)}).`,
+        handler: 'Gamble',
+        status: 'error',
+      };
+    }
+    const maxRoll = 1 + Math.random() * 4.5;
+    const crashMult = Number(Math.min(5.5, Math.max(1.01, Math.random() * maxRoll + (hasLuckBoost(player) ? 0.15 : 0))).toFixed(2));
+    const won = crashMult >= 2.0;
+    const profit = Math.round(bet * (crashMult - 1));
+    const delta = won ? profit : -bet;
+    player.wallet += delta;
+    const xpGain = won ? 22 : 8;
+    awardXp(player, xpGain);
+    addTransaction(player, `Crash (${crashMult}x)`, delta);
+    return {
+      text: formatDesignERail({
+        title: '🚀 GOLD CRASH',
+        rows: [
+          { label: 'Multiplier', value: `${crashMult}x`, dividerAfter: true },
+          { label: 'Outcome', value: won ? `✅ Cashed out +${formatGold(profit)} (+${xpGain} XP)` : `💥 Crashed! -${formatGold(bet)} (+${xpGain} XP)` },
+          { label: 'Wallet', value: formatGold(player.wallet) },
+        ],
+        footer: 'Target 2.00x+ to cash out profit',
+      }),
+      handler: 'Gamble',
+      buttons: [{ id: 'crash_again', label: `Launch 🪙 ${bet}`, command: `${p}crash ${bet}` }],
+    };
+  }
+
   // ── GAMES ──
   if (cmd === 'aquiz') {
     const scope = aiContext?.groupId
@@ -3832,6 +4363,276 @@ async function executeBuiltInCommand(
     };
   }
 
+  if (cmd === 'hangman') {
+    const games = botState.activeHangman ??= {};
+    const words = [
+      'pieck', 'frieren', 'naruto', 'akatsuki', 'shinobi', 'alchemist', 'dragon',
+      'wizard', 'castle', 'treasure', 'galaxy', 'crystal', 'diamond', 'adventure',
+      'butterfly', 'pokemon', 'phantom', 'eclipse', 'valkyrie', 'survey',
+    ];
+    const renderWord = (word: string, guessed: string[]) =>
+      word.split('').map((ch) => (guessed.includes(ch) ? ch.toUpperCase() : '_')).join(' ');
+
+    if (!games[player.id] || argStr.toLowerCase() === 'reset') {
+      const word = words[Math.floor(Math.random() * words.length)];
+      games[player.id] = { word, guessed: [], lives: 6 };
+      return {
+        text: formatDesignERail({
+          title: '🎯 HANGMAN',
+          rows: [
+            { label: 'Word', value: renderWord(word, []) },
+            { label: 'Lives', value: '❤️ 6 / 6' },
+          ],
+          footer: `Guess a letter: ${p}hangman <letter>`,
+        }),
+        handler: 'Mini-Game',
+      };
+    }
+
+    const game = games[player.id];
+    if (!argStr) {
+      return {
+        text: formatDesignERail({
+          title: '🎯 HANGMAN',
+          rows: [
+            { label: 'Word', value: renderWord(game.word, game.guessed) },
+            { label: 'Lives', value: `❤️ ${game.lives} / 6` },
+            { label: 'Guessed', value: game.guessed.join(', ') || 'None' },
+          ],
+          footer: `Guess a letter: ${p}hangman <letter> or ${p}hangman reset`,
+        }),
+        handler: 'Mini-Game',
+      };
+    }
+
+    const guess = argStr.trim().toLowerCase();
+    if (!/^[a-z]+$/.test(guess) || (guess.length !== 1 && guess.length !== game.word.length)) {
+      return {
+        text: `Enter one letter (*a–z*) or guess the full ${game.word.length}-letter word. Usage: *${p}hangman <letter>*`,
+        handler: 'Mini-Game',
+        status: 'error',
+      };
+    }
+
+    if (guess.length === game.word.length) {
+      if (guess === game.word) {
+        delete games[player.id];
+        player.wallet += 350;
+        awardXp(player, 35);
+        addTransaction(player, `Hangman Win (${game.word})`, 350);
+        return {
+          text: `🎉 *Hangman Won!*\nThe word was *${game.word.toUpperCase()}*!\nReward: *+${formatGold(350)}* & *+35 XP*`,
+          handler: 'Mini-Game',
+        };
+      }
+      game.lives -= 1;
+      if (game.lives <= 0) {
+        const revealed = game.word;
+        delete games[player.id];
+        awardXp(player, 10);
+        return {
+          text: `💀 *Game Over!* The word was *${revealed.toUpperCase()}*. (+10 XP)\nPlay again with *${p}hangman*`,
+          handler: 'Mini-Game',
+        };
+      }
+      return {
+        text: `❌ *${guess.toUpperCase()}* is not the word!\n${renderWord(game.word, game.guessed)}\n❤️ Lives: *${game.lives}/6*`,
+        handler: 'Mini-Game',
+      };
+    }
+
+    if (game.guessed.includes(guess)) {
+      return { text: `You already guessed *"${guess}"*! Try another letter.`, handler: 'Mini-Game', status: 'error' };
+    }
+    game.guessed.push(guess);
+    if (!game.word.includes(guess)) {
+      game.lives -= 1;
+      if (game.lives <= 0) {
+        const revealed = game.word;
+        delete games[player.id];
+        awardXp(player, 10);
+        return {
+          text: `💀 *Game Over!* The word was *${revealed.toUpperCase()}*. (+10 XP)\nPlay again with *${p}hangman*`,
+          handler: 'Mini-Game',
+        };
+      }
+    }
+
+    const masked = renderWord(game.word, game.guessed);
+    if (!masked.includes('_')) {
+      const wonWord = game.word;
+      delete games[player.id];
+      player.wallet += 350;
+      awardXp(player, 35);
+      addTransaction(player, `Hangman Win (${wonWord})`, 350);
+      return {
+        text: `🎉 *Hangman Won!*\nWord: *${wonWord.toUpperCase()}*\nReward: *+${formatGold(350)}* & *+35 XP*`,
+        handler: 'Mini-Game',
+      };
+    }
+
+    return {
+      text: formatDesignERail({
+        title: '🎯 HANGMAN',
+        rows: [
+          { label: 'Word', value: masked },
+          { label: 'Lives', value: `❤️ ${game.lives} / 6` },
+          { label: 'Guessed', value: game.guessed.join(', ') },
+        ],
+        footer: `Guess next letter: ${p}hangman <letter>`,
+      }),
+      handler: 'Mini-Game',
+    };
+  }
+
+  if (cmd === 'riddle') {
+    const scope = aiContext?.groupId ? `group:${aiContext.groupId}` : `${source}:${chatMode}:${player.id}`;
+    const riddles = botState.activeRiddles ??= {};
+    const bank = [
+      { q: 'I speak without a mouth and hear without ears. I have no body, but I come alive with the wind. What am I?', a: 'echo' },
+      { q: 'The more of them you take, the more you leave behind. What are they?', a: 'footsteps' },
+      { q: 'What has keys but no locks, space but no room, and you can enter but cannot go inside?', a: 'keyboard' },
+      { q: 'What gets wetter the more it dries?', a: 'towel' },
+      { q: 'I have cities, but no houses. I have mountains, but no trees. I have water, but no fish. What am I?', a: 'map' },
+      { q: 'I follow you everywhere during the day, yet vanish in complete darkness. What am I?', a: 'shadow' },
+      { q: 'What has hands, a face, and runs all day without moving an inch?', a: 'clock' },
+      { q: 'What breaks the moment you say its name?', a: 'silence' },
+    ];
+
+    const lower = argStr.trim().toLowerCase();
+    if (!lower || lower === 'new' || lower === 'skip') {
+      const picked = (!lower && riddles[scope]) ? riddles[scope] : (() => {
+        const r = bank[Math.floor(Math.random() * bank.length)];
+        riddles[scope] = { q: r.q, a: r.a, reward: 400 };
+        return riddles[scope];
+      })();
+      return {
+        text: `*🤔 Riddle Challenge*\n${picked.q}\n\nReward: *${formatGold(picked.reward)}* + *+40 XP*\nAnswer with *${p}riddle <answer>* (or *${p}riddle skip*)`,
+        handler: 'Mini-Game',
+      };
+    }
+
+    const active = riddles[scope];
+    if (!active) {
+      return { text: `Start a riddle first with *${p}riddle*!`, handler: 'Mini-Game', status: 'error' };
+    }
+    const cleaned = lower.replace(/^(a|an|the)\s+/i, '').trim();
+    if (cleaned === active.a || cleaned.includes(active.a)) {
+      delete riddles[scope];
+      player.wallet += active.reward;
+      awardXp(player, 40);
+      addTransaction(player, 'Riddle Solved', active.reward);
+      return {
+        text: `🎉 *Correct!* The answer was *${active.a}*!\n*${player.name}* won *+${formatGold(active.reward)}* & *+40 XP*!`,
+        handler: 'Mini-Game',
+        buttons: [{ id: 'next_riddle', label: 'Next Riddle', command: `${p}riddle` }],
+      };
+    }
+    return {
+      text: `❌ Not quite! Hint: *${active.a.length} letters* starting with *${active.a[0].toUpperCase()}*. Try *${p}riddle <answer>* or *${p}riddle skip*.`,
+      handler: 'Mini-Game',
+    };
+  }
+
+  if (cmd === 'mathquiz') {
+    const scope = aiContext?.groupId ? `group:${aiContext.groupId}` : `${source}:${chatMode}:${player.id}`;
+    const quizzes = botState.activeMathQuizzes ??= {};
+    const lower = argStr.trim().toLowerCase();
+
+    if (!lower || lower === 'new' || lower === 'skip') {
+      const q = (!lower && quizzes[scope]) ? quizzes[scope] : (() => {
+        const ops = ['+', '-', '*'] as const;
+        const op = ops[Math.floor(Math.random() * ops.length)];
+        const a = op === '*' ? Math.floor(Math.random() * 17) + 2 : Math.floor(Math.random() * 45) + 5;
+        const b = op === '*' ? Math.floor(Math.random() * 14) + 2 : Math.floor(Math.random() * 45) + 5;
+        const ans = op === '+' ? a + b : op === '-' ? a - b : a * b;
+        quizzes[scope] = { q: `${a} ${op} ${b}`, a: ans, reward: 300 };
+        return quizzes[scope];
+      })();
+      return {
+        text: `*🔢 Math Quiz*\nWhat is *${q.q}*?\n\nReward: *${formatGold(q.reward)}* + *+30 XP*\nAnswer with *${p}mathquiz <number>*`,
+        handler: 'Mini-Game',
+      };
+    }
+
+    const active = quizzes[scope];
+    if (!active) {
+      return { text: `Start a math challenge first with *${p}mathquiz*!`, handler: 'Mini-Game', status: 'error' };
+    }
+    if (!/^-?\d+$/.test(argStr.trim())) {
+      return { text: `Enter a whole number answer, e.g. *${p}mathquiz 42*.`, handler: 'Mini-Game', status: 'error' };
+    }
+    const guess = Number.parseInt(argStr.trim(), 10);
+    if (guess === active.a) {
+      delete quizzes[scope];
+      player.wallet += active.reward;
+      awardXp(player, 30);
+      addTransaction(player, `Math Quiz (${active.q})`, active.reward);
+      return {
+        text: `🎉 *Correct!* ${active.q} = *${active.a}*\n*${player.name}* won *+${formatGold(active.reward)}* & *+30 XP*!`,
+        handler: 'Mini-Game',
+        buttons: [{ id: 'next_math', label: 'Next Question', command: `${p}mathquiz` }],
+      };
+    }
+    return {
+      text: `❌ Wrong! Try *${p}mathquiz <answer>* again or *${p}mathquiz skip*.`,
+      handler: 'Mini-Game',
+    };
+  }
+
+  if (cmd === 'guessnumber') {
+    const games = botState.activeGuessNumber ??= {};
+    const lower = argStr.trim().toLowerCase();
+    if (!games[player.id] || lower === 'reset') {
+      games[player.id] = { number: Math.floor(Math.random() * 100) + 1, attempts: 0 };
+      return {
+        text: `*🔢 Guess the Number!*\nI picked a secret number between *1 and 100*.\nYou have *7 attempts*!\n\nGuess with *${p}gn <number>*`,
+        handler: 'Mini-Game',
+      };
+    }
+    const game = games[player.id];
+    if (!lower) {
+      return {
+        text: `*🔢 Guess the Number*\nAttempts left: *${7 - game.attempts}/7*\nSend *${p}gn <1-100>* or *${p}gn reset*.`,
+        handler: 'Mini-Game',
+      };
+    }
+    if (!/^\d+$/.test(lower)) {
+      return { text: `Usage: *${p}gn <1-100>*`, handler: 'Mini-Game', status: 'error' };
+    }
+    const guess = Number.parseInt(lower, 10);
+    if (guess < 1 || guess > 100) {
+      return { text: `Pick a number between *1* and *100*.`, handler: 'Mini-Game', status: 'error' };
+    }
+    game.attempts += 1;
+    if (guess === game.number) {
+      const reward = Math.max(200, 600 - (game.attempts - 1) * 50);
+      delete games[player.id];
+      player.wallet += reward;
+      awardXp(player, 35);
+      addTransaction(player, 'Guess Number Win', reward);
+      return {
+        text: `🎉 *Spot on!* The number was *${guess}* (solved in ${game.attempts} ${game.attempts === 1 ? 'try' : 'tries'})!\nWon *+${formatGold(reward)}* & *+35 XP*!`,
+        handler: 'Mini-Game',
+        buttons: [{ id: 'gn_again', label: 'Play Again', command: `${p}gn` }],
+      };
+    }
+    if (game.attempts >= 7) {
+      const answer = game.number;
+      delete games[player.id];
+      awardXp(player, 10);
+      return {
+        text: `💀 *Out of attempts!* The number was *${answer}*. (+10 XP)\nPlay again with *${p}gn*`,
+        handler: 'Mini-Game',
+      };
+    }
+    const hint = guess < game.number ? '📈 Higher!' : '📉 Lower!';
+    return {
+      text: `${hint} (Guess: *${guess}* · *${7 - game.attempts}* attempts left)`,
+      handler: 'Mini-Game',
+    };
+  }
+
   if (cmd === 'chess') {
     return { text: 'Chess is unavailable. Play Connect-4 with ' + p + 'c4.', handler: 'Chess', status: 'error' };
   }
@@ -3911,15 +4712,128 @@ async function executeBuiltInCommand(
 
   // ── FUN (SFW) ──
   if (cmd === 'ship') {
-    const parts = argStr.split(/\s+/).filter(Boolean);
-    const a = parts[0] || player.name;
-    const b = parts[1] || botState.config.botName;
+    const mentioned = source === 'baileys'
+      ? (aiContext?.targetAccountIds || []).map((id) => botState.players[id]?.name).filter(Boolean) as string[]
+      : [];
+    const parts = argStr.replace(/@\S+/g, '').split(/\s+/).filter(Boolean);
+    const a = mentioned[0] || parts[0] || player.name;
+    const b = mentioned[1] || (mentioned[0] ? player.name : parts[1]) || botState.config.botName;
     const pct = ((a.length * 17 + b.length * 31) % 101);
     const bar = '█'.repeat(Math.round(pct / 10)) + '░'.repeat(10 - Math.round(pct / 10));
+    const verdict = pct > 80 ? '🔥 Canon endgame pair!' : pct > 60 ? '💕 Strong chemistry!' : pct > 40 ? '🙂 Could work!' : '😬 Better as rivals...';
     return {
-      text: `*💘 Anime Ship Meter*\n*${a}* × *${b}*\n[${bar}] *${pct}%*`,
+      text: `*💘 Anime Ship Meter*\n*${a}* × *${b}*\n[${bar}] *${pct}%*\n${verdict}`,
       handler: 'Fun',
     };
+  }
+
+  if (cmd === '8ball') {
+    if (!argStr) {
+      return { text: `Usage: *${p}8ball <question>*`, handler: 'Fun', status: 'error' };
+    }
+    const answers = [
+      'It is certain.', 'Without a doubt.', 'Yes, definitely!', 'Most likely.',
+      'Outlook good.', 'Signs point to yes.', 'Ask again later.', 'Better not tell you now.',
+      'Concentrate and ask again.', 'Don\'t count on it.', 'My reply is no.', 'Very doubtful.',
+    ];
+    return {
+      text: `🎱 *${argStr}*\n\n"${answers[Math.floor(Math.random() * answers.length)]}"`,
+      handler: 'Fun',
+    };
+  }
+
+  if (cmd === 'joke') {
+    const jokes = [
+      'Why don\'t scientists trust atoms? Because they make up everything!',
+      'What do you call fake spaghetti? An impasta!',
+      'Why did the scarecrow win an award? Because he was outstanding in his field!',
+      'Why did the anime protagonist always sit by the window? Because main character energy needs good lighting.',
+      'What do you call cheese that isn\'t yours? Nacho cheese!',
+      'Why did the bicycle fall over? Because it was two-tired!',
+      'Did you hear about the mathematician afraid of negative numbers? He\'ll stop at nothing to avoid them.',
+    ];
+    return { text: `😂 ${jokes[Math.floor(Math.random() * jokes.length)]}`, handler: 'Fun' };
+  }
+
+  if (cmd === 'quote') {
+    const quotes = [
+      '"If you win, you live. If you lose, you die. If you don\'t fight, you can\'t win!" – Eren Yeager',
+      '"Hard work betrays none, but dreams betray many." – Hachiman Hikigaya',
+      '"Knowing what it feels to be in pain is exactly why we try to be kind to others." – Jiraiya',
+      '"The only way to do great work is to love what you do." – Steve Jobs',
+      '"It does not matter how slowly you go as long as you do not stop." – Confucius',
+      '"A lesson without pain is meaningless." – Edward Elric',
+    ];
+    return { text: `💬 ${quotes[Math.floor(Math.random() * quotes.length)]}`, handler: 'Fun' };
+  }
+
+  if (cmd === 'fact') {
+    const facts = [
+      'Honey never spoils — archaeologists have found 3,000-year-old honey in Egyptian tombs that is still edible.',
+      'Octopuses have three hearts and blue copper-based blood.',
+      'Bananas are botanically berries, while strawberries are not.',
+      'A group of flamingos is called a flamboyance.',
+      'A day on Venus is longer than a year on Venus.',
+      'Crows can recognize and remember individual human faces for years.',
+      'Attack on Titan was originally pitched as a much shorter dark-fantasy one-shot before becoming a global Phenomenon.',
+    ];
+    return { text: `🧠 *Random Fact*\n${facts[Math.floor(Math.random() * facts.length)]}`, handler: 'Fun' };
+  }
+
+  if (cmd === 'rate') {
+    const mentioned = source === 'baileys'
+      ? aiContext?.targetAccountIds?.map((id) => botState.players[id]?.name).find(Boolean)
+      : undefined;
+    const subject = mentioned || argStr.replace(/^@/, '').trim() || player.name;
+    const score = Math.floor(Math.random() * 101);
+    const stars = '⭐'.repeat(Math.max(1, Math.ceil(score / 20))) + '☆'.repeat(5 - Math.max(1, Math.ceil(score / 20)));
+    return {
+      text: `⭐ *Rating ${subject}*\n${stars}\nScore: *${score}/100*`,
+      handler: 'Fun',
+    };
+  }
+
+  if (cmd === 'compliment') {
+    const mentioned = source === 'baileys'
+      ? aiContext?.targetAccountIds?.map((id) => botState.players[id]?.name).find(Boolean)
+      : undefined;
+    const target = mentioned || argStr.replace(/^@/, '').trim() || player.name;
+    const compliments = [
+      'You bring elite main-character energy to every chat! ✨',
+      'Your vibe makes the group way more fun just by being here! 🌟',
+      'Honestly, your taste and sense of humor are top tier! 💯',
+      'The way you handle challenges is genuinely admirable! 💪',
+      'You\'ve got plot-armor-level charisma and a heart of gold! ❤️',
+    ];
+    return {
+      text: `💌 *For ${target}:*\n${compliments[Math.floor(Math.random() * compliments.length)]}`,
+      handler: 'Fun',
+    };
+  }
+
+  if (cmd === 'rps') {
+    const choice = (args[0] || '').toLowerCase();
+    if (!['rock', 'paper', 'scissors'].includes(choice)) {
+      return { text: `Usage: *${p}rps <rock|paper|scissors>*`, handler: 'Fun', status: 'error' };
+    }
+    const options = ['rock', 'paper', 'scissors'] as const;
+    const bot = options[Math.floor(Math.random() * options.length)];
+    const icon: Record<string, string> = { rock: '🪨', paper: '📄', scissors: '✂️' };
+    const beats: Record<string, string> = { rock: 'scissors', paper: 'rock', scissors: 'paper' };
+    const outcome = choice === bot ? '🤝 Tie!' : beats[choice] === bot ? '🎉 You win!' : `😅 ${botState.config.botName} wins!`;
+    return {
+      text: `🪨📄✂️ *Rock, Paper, Scissors*\nYou: *${choice}* ${icon[choice]} · ${botState.config.botName}: *${bot}* ${icon[bot]}\n\n${outcome}`,
+      handler: 'Fun',
+    };
+  }
+
+  if (cmd === 'pick') {
+    const choices = argStr.split(/[\/|,]/).map((s) => s.trim()).filter(Boolean);
+    if (choices.length < 2) {
+      return { text: `Usage: *${p}pick option1 | option2 | ...* (or separated by /)`, handler: 'Fun', status: 'error' };
+    }
+    const chosen = choices[Math.floor(Math.random() * choices.length)];
+    return { text: `🎲 *I pick:* *${chosen}*`, handler: 'Fun' };
   }
 
   if (cmd === 'skill') {
@@ -3955,10 +4869,37 @@ async function executeBuiltInCommand(
       const out = await askGroqText(promptMap[cmd], buildSystemInstruction());
       return { text: out, handler: 'Groq AI (Fun)' };
     }
-    return {
-      text: `🎲 *${cmd.toUpperCase()}*: Would you rather be reincarnated as a slime with Great Sage or as an overpowered hero with zero common sense?`,
-      handler: 'Fun',
-    };
+    const truths = [
+      'What anime did you binge in a single weekend and still pretend you watched responsibly?',
+      'Which fictional villain did you secretly agree with?',
+      'What is the most Gold you ever lost in a single gamble?',
+      'Which group member would betray the party first in an isekai dungeon?',
+    ];
+    const dares = [
+      'Hype up the person who messaged right before you like a shonen announcer!',
+      'Spend 100 Gold on a `.cf` coinflip and post the outcome no matter what!',
+      'Send `.anime` on the strangest title you can think of.',
+      'Compliment three members using `.compliment @user`!',
+    ];
+    const wyrs = [
+      'Would you rather be reincarnated as a slime with Great Sage or as a hero with zero common sense?',
+      'Would you rather have 10,000 Gold locked in your bank or 3,000 Gold with active Rob Shield forever?',
+      'Would you rather live in the Survey Corps or join Kazuma’s chaotic party in Axel?',
+      'Would you rather speak every language or never miss a cliffhanger season release again?',
+    ];
+    const darkJokes = [
+      'I joined the Survey Corps for free dental — turns out Titans handle extractions.',
+      'My therapist told me to let go of what haunts me, so I dropped a favorite seasonal anime before episode 4.',
+      'Isekai truck-kun has a cleaner attendance record than half my raid party.',
+    ];
+    const pickRandom = (arr: string[]) => arr[Math.floor(Math.random() * arr.length)];
+    const fallbackText =
+      cmd === 'truth' ? `🎲 *Truth*\n${pickRandom(truths)}`
+      : cmd === 'dare' ? `🎯 *Dare*\n${pickRandom(dares)}`
+      : cmd === 'td' ? (Math.random() < 0.5 ? `🎲 *Truth*\n${pickRandom(truths)}` : `🎯 *Dare*\n${pickRandom(dares)}`)
+      : cmd === 'darkjoke' ? `🖤 *Dry Humor*\n${pickRandom(darkJokes)}`
+      : `🤔 *Would You Rather?*\n${pickRandom(wyrs)}`;
+    return { text: fallbackText, handler: 'Fun' };
   }
 
   if (cmd === 'meme' || cmd === 'shootmeme' || cmd === 'coolmeme' || cmd === 'sadmeme' || cmd === 'triggered') {
@@ -4016,27 +4957,6 @@ async function executeBuiltInCommand(
       return { text: `Usage: *${p}play <song title>*\nExample: *${p}play Gurenge LiSA*`, handler: 'Music Search', status: 'error' };
     }
     try {
-      const bin = await ensureYtDlp().catch(() => null);
-      const soundCloud = bin ? await searchSoundCloud(bin, argStr.slice(0, 200)) : null;
-      if (bin && soundCloud) {
-        const sendAudio = source === 'baileys' && soundCloud.seconds <= MAX_PLAY_SECONDS;
-        const audio = sendAudio
-          ? await runYtDlpOnce(bin, soundCloud.url, 'audio', ['--ignore-config'], false, 25_000, false)
-          : undefined;
-        if (!sendAudio || audio?.path) {
-          const note = soundCloud.seconds > MAX_PLAY_SECONDS
-            ? `\nToo long to send as audio (limit ${Math.round(MAX_PLAY_SECONDS / 60)} min).`
-            : '';
-          const caption = `🎵 *${soundCloud.title}* · SoundCloud\n🔗 ${soundCloud.url}${note}`;
-          return {
-            text: caption, imageUrl: soundCloud.thumbnail, imageCaption: caption,
-            cardLink: soundCloud.url, pendingMedia: audio ? Promise.resolve(audio) : undefined,
-            pendingKind: 'audio', pendingLink: soundCloud.url,
-            handler: 'SoundCloud Search',
-          };
-        }
-      }
-
       let video: YtResult | null = null;
       try {
         video = await searchYouTube(argStr);
@@ -4048,10 +4968,10 @@ async function executeBuiltInCommand(
         // YouTube unreachable or no result: fall back to an iTunes preview so the command still works.
         const track = await searchSong(argStr).catch(() => null);
         if (!track) {
-          return { text: `🎵 No results for *${argStr}* on SoundCloud or YouTube. Try adding the artist name.`, handler: 'YouTube Search', status: 'error' };
+          return { text: `🎵 No YouTube results for *${argStr}*. Try adding the artist name.`, handler: 'YouTube Search', status: 'error' };
         }
         return {
-          text: `*🎵 ${track.title}*\nArtist: *${track.artist}*\nAlbum: ${track.album} · ${track.year}\n\n_SoundCloud and YouTube had no playable result. This is a 30-second preview._${track.link ? `\n🔗 ${track.link}` : ''}`,
+          text: `*🎵 ${track.title}*\nArtist: *${track.artist}*\nAlbum: ${track.album} · ${track.year}\n\n_YouTube had no playable result. This is a 30-second preview._${track.link ? `\n🔗 ${track.link}` : ''}`,
           imageUrl: track.artwork,
           imageCaption: `🎵 ${track.title} — ${track.artist}`,
           audioUrl: track.previewUrl,
@@ -4067,7 +4987,7 @@ async function executeBuiltInCommand(
       } else if (video.seconds > MAX_PLAY_SECONDS) {
         note = `\n\n⏱️ Too long to send as audio (limit ${Math.round(MAX_PLAY_SECONDS / 60)} min). Open the link to listen.`;
       } else {
-        pending = downloadWithYtDlpDetailed(video.url, 'audio');
+        pending = getPlayableAudio(video.url);
       }
 
       return {
@@ -4317,16 +5237,41 @@ async function executeBuiltInCommand(
   if (cmd === 'gs' || cmd === 'groupstats') {
     const gs = botState.groupSettings;
     return {
-      text: [
-        `*🛡️ Group Stats — ${gs.groupName}*`,
-        `┣ Status: *${gs.isOpen ? 'Open' : 'Muted'}*`,
-        `┣ Antilink: *${gs.antilink ? 'ON' : 'OFF'}*`,
-        `┣ Anti-Spam: *${gs.antism ? 'ON' : 'OFF'}*`,
-        `┣ Welcome: *${gs.welcomeEnabled ? 'ON' : 'OFF'}*`,
-        `┣ Content Mode: *SFW Locked*`,
-        `┣ Members Tracked: *${Object.keys(botState.players).length}*`,
-        `┗━━━━━━━━━━━`,
-      ].join('\n'),
+      text: formatDesignERail({
+        title: `🛡️ GROUP STATS (${gs.groupName})`,
+        rows: [
+          { label: 'Status', value: gs.isOpen ? '🔓 Open' : '🔒 Admins Only' },
+          { label: 'Antilink', value: gs.antilink ? '✅ ON' : 'OFF' },
+          { label: 'Anti-Spam', value: gs.antism ? '✅ ON' : 'OFF' },
+          { label: 'Anti-GS', value: gs.antigs ? '✅ ON' : 'OFF' },
+          { label: 'Welcome', value: gs.welcomeEnabled ? '✅ ON' : 'OFF' },
+          { label: 'Goodbye', value: gs.leaveEnabled ? '✅ ON' : 'OFF', dividerAfter: true },
+          { label: 'Members Tracked', value: `${Object.keys(botState.players).length}` },
+          { label: 'Filter', value: 'SFW Locked' },
+        ],
+      }),
+      handler: 'Admin',
+    };
+  }
+  if (cmd === 'warnings') {
+    const targetName = argStr.replace(/^@/, '').trim();
+    const target = !argStr
+      ? player
+      : source === 'baileys'
+        ? aiContext?.targetAccountIds?.map(id => botState.players[id]).find(Boolean)
+        : Object.values(botState.players).find(user => user.id === targetName || user.name.toLowerCase() === targetName.toLowerCase());
+    if (!target) {
+      return { text: `Player not found. Usage: *${p}warnings [@user]*`, handler: 'Admin', status: 'error' };
+    }
+    return {
+      text: formatDesignERail({
+        title: `⚠️ WARNINGS (${target.name})`,
+        rows: [
+          { label: 'Warnings', value: `${target.warnings} / 3` },
+          { label: 'Shame Points', value: `${target.shamePoints}` },
+        ],
+        footer: target.warnings > 0 ? `Clear with ${p}resetwarn @${target.name}` : 'Clean record',
+      }),
       handler: 'Admin',
     };
   }
@@ -4338,8 +5283,14 @@ async function executeBuiltInCommand(
         user.name.toLowerCase() === targetName.toLowerCase());
     if (!target) return { text: `Mention one member or reply to their message. Usage: *${p}${cmd} @user*.`, handler: 'Admin', status: 'error' };
     target.warnings = cmd === 'resetwarn' ? 0 : target.warnings + 1;
+    if (cmd === 'resetwarn') {
+      return { text: `✅ Cleared warnings for *${target.name}*.`, handler: 'Admin' };
+    }
+    const alert = target.warnings >= 3
+      ? `\n🚨 *3/3 warnings reached!* Use *${p}kick @${target.name}* to remove or *${p}resetwarn @${target.name}* to forgive.`
+      : '';
     return {
-      text: cmd === 'resetwarn' ? `✅ Cleared warnings for *${target.name}*.` : `⚠️ Warned *${target.name}* (${target.warnings}/3).`,
+      text: `⚠️ Warned *${target.name}* (${target.warnings}/3).${alert}`,
       handler: 'Admin',
     };
   }
