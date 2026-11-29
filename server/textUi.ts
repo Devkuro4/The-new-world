@@ -144,26 +144,14 @@ export function buildMenuUi(opts: {
     };
   }
 
-  const workingEntries: string[] = [];
-  const underDevGroups: Array<{ category: string; commands: string[]; underDevelopment?: boolean }> = [];
-
+  const bodyLines = [...header, '*「 MENU 」*'];
   for (const group of opts.groups) {
-    if (group.underDevelopment) {
-      underDevGroups.push(group);
-      continue;
-    }
-    if (group.commands.length === 0) continue;
-    workingEntries.push(`*${CATEGORY_ICONS[group.category]||'•'} ${group.category.toUpperCase()}*`, group.commands.map(cmd=>`${opts.prefix}${cmd}`).join(' · '), '');
-  }
-
-  const bodyLines = [
-    ...header,
-    ...renderMenuBox('*MENU*', workingEntries),
-  ];
-
-  for (const devGroup of underDevGroups) {
-    const devLabel = devGroup.category === 'Downloaders' ? 'DOWNLOADER' : devGroup.category.toUpperCase();
-    bodyLines.push('', ...renderMenuBox(devLabel, ['Under development']));
+    if (!group.underDevelopment && group.commands.length === 0) continue;
+    const heading = `${CATEGORY_ICONS[group.category] || '•'} ${group.category.toUpperCase()}`;
+    const entries = group.underDevelopment
+      ? ['Under development']
+      : group.commands.map(cmd => `${opts.prefix}${cmd}`);
+    bodyLines.push('', ...renderMenuBox(heading, entries));
   }
 
   return { caption, body: bodyLines.join('\n') };
