@@ -22,7 +22,7 @@ function services(s){for(const k of ['economy','wild','pvp','tower','exped','dec
   const all=economy.collection(p);
   const byId=new Map(all.map(card=>[card.uid,card]));
   const saved=[...new Set(s.decks[p]??[])].map(id=>byId.get(id)).filter(c=>c&&R.isBattleReady(c.id));
-  return saved.length?saved.slice(0,6):all.filter(c=>R.isBattleReady(c.id)).slice(0,6);
+  return saved.length?saved.slice(0,4):all.filter(c=>R.isBattleReady(c.id)).slice(0,4);
 };const deck=p=>selected(p).filter(c=>!exped.locked(p,c.uid));wild=new WildEncounters({state:s.wild,canBattle:p=>!busy(p)});pvp=new PvP({state:s.pvp,canBattle:p=>!busy(p),getDeck:deck});tower=new CardTower({state:s.tower,canBattle:p=>!busy(p),getDeck:deck});exped=new Expeditions({state:s.exped,getCollection:p=>economy.collection(p),canAssign:p=>!busy(p)});return {economy,wild,pvp,tower,exped,busy,deck,selected,state:s};}
 const ownerCount=(economy,id)=>Object.values(economy.state.players).filter(player=>player.cards?.some(card=>card.id===id)).length;
 const spawnable=(economy,wild)=>R.list().filter(card=>ownerCount(economy,card.id)+Object.values(wild.state.groups).filter(encounter=>encounter.card?.id===card.id).length<3);
@@ -52,6 +52,12 @@ function settle(v,{claimExpeditionFor}={}){
   }
 }
 const UI=require('./presentation.cjs');
+const P=require('./progression.cjs');
+const visualCard=(c,index)=>{const m=meta(c),stats=R.isBattleReady(c.id)?R.statsAt(c.id,c.level):null;return {
+  index:index+1,id:m.catalogId||m.sourceCardId||c.id,uid:c.uid,name:m.name,rarity:m.rarity,level:c.level,xp:c.xp||0,
+  xpNext:c.level===100?0:P.xpRequired(c.level),hp:stats?Math.min(c.hp??stats.HP,stats.HP):null,stats,artwork:R.cardArtwork(c.id)
+};};
+const cardReference=c=>{const m=meta(c);return m.catalogId||m.sourceCardId||c.id;};
 function battleReply(b,ctx,extra=''){return {text:UI.battleText(b,ctx,extra),battle:b};}
 function outcomeText(outcome){
   if(!outcome)return '';
@@ -88,13 +94,13 @@ function run(state,ctx,command,args){
   const requireDeck=(id)=>{
     if(!e.collection(id).length)throw Error(id===p?`Claim your starter cards first with ${ctx.prefix}starter.`:`${ctx.label(id)} needs to claim starter cards with ${ctx.prefix}starter.`);
     const available=deck(id);
-    if(!available.some(c=>(c.hp??1)>0))throw Error(`${ctx.label(id)} needs an available card. Check ${ctx.prefix}deck, choose cards outside expeditions, or use ${ctx.prefix}heal.`);
+    if(!available.some(c=>(c.hp??1)>0))throw Error(`${ctx.label(id)} needs an available card. Check ${ctx.prefix}battledeck, choose cards outside expeditions, or use ${ctx.prefix}heal.`);
     return available;
   };
   switch(command){
   case 'help':return reply([
     '*CARD BATTLE*',`${list().length} cards · ${info().credits} Credits`,'',
-    '*Collection*',`${ctx.prefix}starter — Starter cards`,`${ctx.prefix}cards [page|search] · ${ctx.prefix}catalog [page|search]`,`${ctx.prefix}ss <series> · ${ctx.prefix}ci <name> [tier]`,`${ctx.prefix}deck [number] · ${ctx.prefix}card <number>`,`${ctx.prefix}swap <a> <b> · ${ctx.prefix}t2col <deck> <col>`,'',
+    '*Collection*',`${ctx.prefix}starter — Starter cards`,`${ctx.prefix}deck [page|search] · ${ctx.prefix}catalog [page|search]`,`${ctx.prefix}ss <series> · ${ctx.prefix}ci <name> [tier]`,`${ctx.prefix}card <number> · ${ctx.prefix}battledeck`,`${ctx.prefix}battledeck add|remove|replace|auto`,'',
     '*Battle*',`${ctx.prefix}wild — Spawn a Wild Card`,`${ctx.prefix}claim · ${ctx.prefix}pvp @user · ${ctx.prefix}tower start`,'',
     '*Resources*',`${ctx.prefix}cardshop · ${ctx.prefix}bag · ${ctx.prefix}exped`,`${pre}more — Controls and settings`
   ].join('\n'));
@@ -116,14 +122,15 @@ function run(state,ctx,command,args){
     e.grant(p,'starter-v2',{credits:250,cards});
     return reply('Starter cards · 250 Credits\n'+cards.map(cardLine).join('\n'));
   }
-  case 'collection':{
+  case 'collection':case 'deck':{
     const pageToken=args.at(-1),page=/^\d+$/.test(pageToken||'')?Number(pageToken):1;
     const query=(/^\d+$/.test(pageToken||'')?args.slice(0,-1):args).join(' ').toLowerCase();
     const matches=list().map((card,index)=>({card,index})).filter(({card})=>{const m=meta(card);return !query||matchesWords(`${m.name} ${m.series} ${m.rarity}`,query);});
-    const pages=Math.max(1,Math.ceil(matches.length/20));if(page<1||page>pages)throw Error(`Choose a page from 1 to ${pages}`);
-    const rows=matches.slice((page-1)*20,page*20).map(({card,index})=>cardLine(card,index));
+    const pages=Math.max(1,Math.ceil(matches.length/12));if(page<1||page>pages)throw Error(`Choose a page from 1 to ${pages}`);
+    const pageCards=matches.slice((page-1)*12,page*12);
+    const rows=pageCards.map(({card,index})=>`${cardLine(card,index)} · ID ${cardReference(card)}`);
     const countLabel=`${matches.length} ${matches.length===1?'Card':'Cards'}`;
-    return reply(UI.title('YOUR COLLECTION')+`\n${countLabel} · Page ${page}/${pages}\n\n`+(rows.join('\n')||'No matching cards.')+`\n\n${ctx.prefix}card <number> — View card\n${ctx.prefix}cards <search> [page] — Filter collection`);
+    return {text:UI.title('YOUR DECK')+`\n${countLabel} · Page ${page}/${pages}\n\n`+(rows.join('\n')||'No matching cards.')+`\n\n${page<pages?`${ctx.prefix}deck ${page+1} — Next page\n`:''}${ctx.prefix}card <number> — View card\n${ctx.prefix}deck <search> [page] — Filter collection`,deckVisual:{kind:'collection',player:ctx.label(p),page,pages,total:matches.length,cards:pageCards.map(({card,index})=>visualCard(card,index))}};
   }
   case 'catalog':{
     const pageToken=args.at(-1),page=/^\d+$/.test(pageToken||'')?Number(pageToken):1;
@@ -164,24 +171,41 @@ function run(state,ctx,command,args){
     const text=UI.title('CARD NAME SEARCH')+`\n${matches.length} cards${tier?` · Tier ${tier}`:''} · Page ${page}/${pages}\n\n${rows.join('\n')||'No cards matched that name and tier.'}\n\n${ctx.prefix}ci <name> [tier] [page]`;
     return matches.length?{...displayCard(text,matches[(page-1)*20].id),mentions:[...mentionedOwners]}:reply(text);
   }
-  case 'deck':{
+  case 'battledeck':{
     const currentDeck=selected(p);
     if(!args.length){
-      return reply(UI.title('BATTLE DECK')+'\n\n'+(currentDeck.map((c,i)=>cardLine(c,i)+(exped.locked(p,c.uid)?' · On expedition':'')).join('\n')||`No battle-ready cards. Use ${ctx.prefix}starter`)+`\n\n${ctx.prefix}deck <number> — View deck card\n${ctx.prefix}swap <a> <b> — Swap deck slots\n${ctx.prefix}t2col <deck> <col> — Swap with collection`);
+      const cards=currentDeck.map((c,i)=>visualCard(c,i));
+      const rows=cards.map((c,i)=>`${String(i+1).padStart(2,'0')}. ${c.name} · ${c.rarity} · Lv.${c.level}\n   HP ${c.hp}/${c.stats.HP} · ATK ${c.stats.ATK} · XP ${c.level===100?'MAX':`${c.xp}/${c.xpNext}`}\n   ID ${c.id}${exped.locked(p,c.uid)?' · On expedition':''}`);
+      return {text:UI.title('BATTLE DECK')+`\n${ctx.label(p)} · ${cards.length}/4 Cards\n\n`+(rows.join('\n\n')||`No battle-ready cards. Use ${ctx.prefix}starter`)+`\n\n${ctx.prefix}battledeck add <card number or ID>\n${ctx.prefix}battledeck replace <slot> <card number or ID>\n${ctx.prefix}battledeck remove <slot> · ${ctx.prefix}battledeck auto`,deckVisual:{kind:'battle',player:ctx.label(p),page:1,pages:1,total:cards.length,cards}};
     }
-    if(args.length===1||(args.length===2&&args[1]==='moves')){
+    if((args.length===1&&/^\d+$/.test(args[0]))||(args.length===2&&args[1]==='moves')){
       if(!Number.isInteger(n)||n<1||n>currentDeck.length)throw Error('Invalid deck index');
       const c=currentDeck[n-1];
       if(args[1]==='moves')return reply(UI.moveList(c,pre,n));
-      return displayCard(UI.cardInfo(c,pre,n,'deck'),c.id);
+      return displayCard(UI.cardInfo(c,pre,n,'battledeck'),c.id);
     }
     requireIdle();
-    if(args.length>6||new Set(args.map(num)).size!==args.length)throw Error('Select 1–6 distinct indices');
+    const findOwned=ref=>{const byNumber=/^\d+$/.test(ref||'')?list()[Number(ref)-1]:undefined;if(byNumber)return byNumber;const needle=String(ref||'').toLowerCase();return list().find(c=>c.uid.toLowerCase()===needle||c.id.toLowerCase()===needle||cardReference(c).toLowerCase()===needle);};
+    const ensureReady=c=>{if(!c)throw Error('Card not found in your deck');if(!R.isBattleReady(c.id))throw Error('Battle Decks can only use battle-ready cards');if(exped.locked(p,c.uid))throw Error('Card is on expedition');return c;};
+    if(args[0]==='add'){
+      if(currentDeck.length>=4)throw Error(`Your Battle Deck already has four cards. Use ${ctx.prefix}battledeck replace <slot> <card number or ID>.`);
+      const c=ensureReady(findOwned(args.slice(1).join(' ')));if(currentDeck.some(x=>x.uid===c.uid))throw Error('That card is already in your Battle Deck');state.decks[p]=[...currentDeck.map(x=>x.uid),c.uid];return reply(`Added ${meta(c).name} to Battle Deck slot ${currentDeck.length+1}.`);
+    }
+    if(args[0]==='remove'){
+      const slot=num(args[1]);if(!Number.isInteger(slot)||slot<1||slot>currentDeck.length)throw Error('Invalid Battle Deck slot');state.decks[p]=currentDeck.filter((_,i)=>i!==slot-1).map(c=>c.uid);return reply(`Removed ${meta(currentDeck[slot-1]).name} from Battle Deck slot ${slot}.`);
+    }
+    if(args[0]==='replace'){
+      const slot=num(args[1]);if(!Number.isInteger(slot)||slot<1||slot>currentDeck.length)throw Error('Invalid Battle Deck slot');const c=ensureReady(findOwned(args.slice(2).join(' ')));if(currentDeck.some((x,i)=>i!==slot-1&&x.uid===c.uid))throw Error('That card is already in another Battle Deck slot');const next=currentDeck.map(x=>x.uid);next[slot-1]=c.uid;state.decks[p]=next;return reply(`Battle Deck slot ${slot} now uses ${meta(c).name}.`);
+    }
+    if(args[0]==='auto'){
+      const rarityRank=new Map(R.rarities.map((r,i)=>[r,i]));const cards=list().filter(c=>R.isBattleReady(c.id)&&!exped.locked(p,c.uid)).sort((a,b)=>b.level-a.level||(rarityRank.get(meta(b).rarity)||0)-(rarityRank.get(meta(a).rarity)||0)||R.statsAt(b.id,b.level).ATK-R.statsAt(a.id,a.level).ATK).slice(0,4);if(!cards.length)throw Error(`No available battle-ready cards. Use ${ctx.prefix}starter`);state.decks[p]=cards.map(c=>c.uid);return reply(`Battle Deck automatically selected: ${cards.map(c=>meta(c).name).join(', ')}.`);
+    }
+    if(args.length>4||new Set(args.map(num)).size!==args.length)throw Error('Select 1–4 distinct collection numbers');
     const cards=args.map(x=>owned(num(x)));
     if(cards.some(c=>!R.isBattleReady(c.id)))throw Error('Decks can only use battle-ready cards');
     if(cards.some(c=>exped.locked(p,c.uid)))throw Error('Card is on expedition');
     state.decks[p]=cards.map(c=>c.uid);
-    return reply('Deck updated.');
+    return reply('Battle Deck updated.');
   }
   case 'swap':{
     requireIdle();
