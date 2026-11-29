@@ -22,7 +22,7 @@ export interface PartyGame {
 }
 export type PartyScores = Record<string, Partial<Record<PartyKind, Record<string, { wins: number; games: number; jid?: string; name?: string }>>>>;
 export interface PartyContext { id: string; name: string; jid: string; aliases?: string[]; owner?: boolean }
-type Reward = (id: string, amount: number, xp: number, title: string) => void;
+type Reward = (id: string, amount: number, xp: number, title: string, group: string) => void;
 const LOBBY = 300_000, MAX_SESSION = 1_800_000;
 const tag = (m?: PartyMember) => m?.jid ? '@' + m.jid.split('@')[0].split(':')[0] : m?.name || 'player';
 const tags = (ms: PartyMember[]) => [...new Set(ms.map(m=>m.jid).filter(Boolean))];
@@ -73,8 +73,8 @@ export function createPartyEngine(games:Record<string,PartyGame>, scores:PartySc
     delete games[group];
     const groupScores=scores[group]??={};
     const board=groupScores[g.kind]??={};
-    for(const m of g.players){const row=board[m.id]??={wins:0,games:0};row.jid=m.jid||row.jid;row.name=m.name;row.games++;if(winners.includes(m)){row.wins++;reward(m.id,250,40,PARTY_DEFS[g.kind].title);}}
-    return response(`${reason}\n\n*${PARTY_DEFS[g.kind].title.toUpperCase()} — GAME OVER*\n${winners.length?`🏆 ${winners.map(tag).join(', ')} ${winners.length===1?'wins':'win'}!\nReward: 250 coins + 40 XP each.`:'No winner this time.'}`,g);
+    for(const m of g.players){const row=board[m.id]??={wins:0,games:0};row.jid=m.jid||row.jid;row.name=m.name;row.games++;if(winners.includes(m)){row.wins++;reward(m.id,250,20,PARTY_DEFS[g.kind].title,group);}}
+    return response(`${reason}\n\n*${PARTY_DEFS[g.kind].title.toUpperCase()} — GAME OVER*\n${winners.length?`🏆 ${winners.map(tag).join(', ')} ${winners.length===1?'wins':'win'}!\nReward: 250 coins + 20 XP each.`:'No winner this time.'}`,g);
   }
   function top(g:PartyGame){const ms=living(g);const n=Math.max(0,...ms.map(m=>m.score));return n>0?ms.filter(m=>m.score===n):[];}
   function nextWord(g:PartyGame,now:number,advance=true){

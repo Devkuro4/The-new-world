@@ -13,7 +13,6 @@ const CATEGORY_ICONS: Record<string, string> = {
   Games: '🎮',
   'Events & Guilds': '🎉',
   Gamble: '🎰',
-  Pokémon: '🐉',
   Interaction: '👥',
   Fun: '🎭',
   Downloaders: '📲',
@@ -69,27 +68,14 @@ export function formatDesignERail(opts: {
   rows: Array<{ label?: string; value?: string; text?: string; dividerAfter?: boolean }>;
   footer?: string;
 }): string {
-  const lines = [
-    `${RAIL}✦ ${stripMarkup(opts.title).toUpperCase()} ✦`,
-    `${RAIL}${DOTS}`,
-  ];
+  const lines = [`*「 ${stripMarkup(opts.title).toUpperCase()} 」*`, '', '─────────────', ''];
   for (const row of opts.rows) {
-    if (row.text !== undefined) {
-      lines.push(`${RAIL}${stripMarkup(row.text)}`);
-    } else if (row.label !== undefined) {
-      const label = withLabelIcon(stripMarkup(row.label));
-      const val = stripMarkup(row.value || '');
-      lines.push(val ? `${RAIL}${label} ❯ ${val}` : `${RAIL}${label}`);
-    }
-    if (row.dividerAfter) {
-      lines.push(`${RAIL}${DOTS}`);
-    }
+    if (row.text !== undefined) lines.push(row.text, '');
+    else if (row.label !== undefined) lines.push(`${withLabelIcon(stripMarkup(row.label))}${row.value ? ': '+row.value : ''}`, '');
+    if(row.dividerAfter) lines.push('─────────────','');
   }
-  if (opts.footer) {
-    lines.push(RAIL);
-    lines.push(`${RAIL}↳ ${stripMarkup(opts.footer)}`);
-  }
-  return lines.join('\n');
+  if(opts.footer) lines.push('─────────────','',opts.footer);
+  return lines.join('\n').trim();
 }
 
 // ───────────── Menu ─────────────
@@ -104,17 +90,7 @@ function formatMenuCategorySlug(category: string): string {
     .split(/[\s&]+/)[0];
 }
 
-function renderMenuBox(heading: string, entries: string[]): string[] {
-  const lines = [
-    `┏━━━「 ${heading} 」`,
-    '┃',
-  ];
-  for (const entry of entries) {
-    lines.push(`┃ ▸ ${entry}`);
-  }
-  lines.push(MENU_BOX_BOTTOM);
-  return lines;
-}
+function renderMenuBox(heading:string,entries:string[]):string[]{return [`*「 ${stripMarkup(heading)} 」*`,'','─────────────','',...entries,'','─────────────'];}
 
 export function buildMenuUi(opts: {
   title: string;
@@ -126,7 +102,7 @@ export function buildMenuUi(opts: {
   example: string;
 }): { caption: string; body: string } {
   const header = [
-    `✦ *${opts.title.toUpperCase()}* ✦`,
+    `*「 🎮 ${opts.title.toUpperCase()} 」*`,
     `${opts.botName} · prefix ${opts.prefix}`,
     '',
   ];
@@ -177,8 +153,7 @@ export function buildMenuUi(opts: {
       continue;
     }
     if (group.commands.length === 0) continue;
-    const slug = formatMenuCategorySlug(group.category);
-    workingEntries.push(`${opts.prefix}menu ${slug} (${group.commands.length})`);
+    workingEntries.push(`*${CATEGORY_ICONS[group.category]||'•'} ${group.category.toUpperCase()}*`, group.commands.map(cmd=>`${opts.prefix}${cmd}`).join(' · '), '');
   }
 
   const bodyLines = [
@@ -271,7 +246,7 @@ function renderBlock(title: string, bodyLines: string[], footerHint?: string): s
  * Already-styled Design E rails, fenced blocks, and plain conversational AI replies
  * are preserved unchanged.
  */
-export function applyTextUi(text: string): string {
+function legacyApplyTextUi(text: string): string {
   if (!text || text.includes(FENCE) || text.includes(`${RAIL}✦`) || text.includes('┏━━━「') || text.includes('━〔')) return text;
 
   const lines = text.split('\n');
@@ -316,4 +291,16 @@ export function applyTextUi(text: string): string {
   }
 
   return result.join('\n');
+}
+
+// Convert the existing rail/heading variants without altering commands or narration.
+export function applyTextUi(text:string):string {
+ if(!text||text.includes(FENCE)||/^\*?「/.test(text))return text;
+ const lines=text.split('\n'), first=lines[0];
+ const heading=first.match(/^\*([^*]+)\*$/)||first.match(/^▎✦ (.+?) ✦$/)||first.match(/^━+〔\s*(.*?)\s*〕━*$/)||first.match(/^✦\s*\*?(.+?)\*?\s*✦$/);
+ if(!heading||lines.length<2)return text;
+ const title=stripMarkup(heading[1]).trim();
+ const normalized=/HOT POTATO/i.test(title)?`🥔 ${title.replace(/🥔/gu,'').trim().toUpperCase()} 🥔`:title.toUpperCase();
+ const body=lines.slice(1).map(l=>l.replace(/^▎\s*/,'').replace(/^↳\s*/,'').replace(/^┃\s*▸?\s*/,'').replace(/^┣\s*/,'').replace(/ ❯ /,': ')).filter(l=>!/^[-━┈─]{4,}$/.test(l)&&!/^┗━+$/.test(l));
+ return `*「 ${normalized} 」*\n\n─────────────\n\n${body.join('\n').replace(/\n{3,}/g,'\n\n').trim()}`;
 }

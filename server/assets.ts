@@ -55,7 +55,6 @@ export function resolveThumbKey(cmdName?: string, category?: CommandCategory | s
   if (cmd === 'horse') return 'horse';
   if (['slots', 'gamble', 'rr', 'dp', 'db'].includes(cmd)) return 'slots';
   if (cmd === 'chess') return 'chess';
-  if (cmd === 'pmenu') return 'pokemon';
   if (['yt', 'ig', 'ttk', 'x', 'fb', 'reddit'].includes(cmd)) return 'video';
   if (['play', 'lyrics', 'shazam'].includes(cmd)) return 'media';
   if (['anime', 'manga', 'manhwa', 'novel', 'aquiz', 'pint', 'sauce', 'wallpaper'].includes(cmd)) {
@@ -71,8 +70,6 @@ export function resolveThumbKey(cmdName?: string, category?: CommandCategory | s
     case 'Games':
     case 'Events & Guilds':
       return 'games';
-    case 'Pokémon':
-      return 'pokemon';
     case 'AI':
     case 'Converter':
     case 'General':

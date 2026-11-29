@@ -1,3 +1,5 @@
+import { COSMETICS } from './cosmetics.ts';
+import { xpFloor, xpNeeded, rankForLevel } from './progression.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createCanvas, loadImage, type Image } from '@napi-rs/canvas';
@@ -47,15 +49,7 @@ async function getTemplateImage(): Promise<Image | null> {
   return null;
 }
 
-export function getPlayerRank(level: number): string {
-  if (level >= 30) return 'Legend';
-  if (level >= 20) return 'Commander';
-  if (level >= 15) return 'Elite';
-  if (level >= 10) return 'Veteran';
-  if (level >= 6) return 'Cadet';
-  if (level >= 3) return 'Scout';
-  return 'Rookie';
-}
+export function getPlayerRank(level:number):string {return rankForLevel(level);}
 
 export function getLevelXpProgress(xp: number, level: number): {
   current: number;
@@ -64,8 +58,8 @@ export function getLevelXpProgress(xp: number, level: number): {
   nextTotalXp: number;
 } {
   const safeLevel = Math.max(1, level);
-  const levelFloor = safeLevel <= 1 ? 0 : 25 * safeLevel * safeLevel;
-  const nextCeiling = 25 * (safeLevel + 1) * (safeLevel + 1);
+  const levelFloor = xpFloor(safeLevel);
+  const nextCeiling = levelFloor + xpNeeded(safeLevel);
   const needed = Math.max(100, nextCeiling - levelFloor);
   const current = Math.max(0, Math.min(needed, Math.round(xp - levelFloor)));
   const ratio = Math.max(0, Math.min(1, current / needed));
@@ -336,7 +330,9 @@ export function deletePlayerCover(player: PlayerProfile): void {
  * optional Name & Bio (blank until set), Level/Rank, and dynamic XP bar onto the profile card.
  */
 export async function renderProfileCardBuffer(player: PlayerProfile): Promise<Buffer | null> {
-  const coverPath = getPlayerCoverPath(player);
+  const background = COSMETICS.find(x=>x.kind==='background' && x.id===player.cosmeticBackground && player.cosmeticsOwned?.includes(x.id));
+  const frame = COSMETICS.find(x=>x.kind==='frame' && x.id===player.cosmeticFrame && player.cosmeticsOwned?.includes(x.id));
+  const coverPath = background ? null : getPlayerCoverPath(player);
   let customCoverImg: Image | null = null;
   if (coverPath) {
     try {
@@ -346,7 +342,7 @@ export async function renderProfileCardBuffer(player: PlayerProfile): Promise<Bu
     }
   }
 
-  const template = customCoverImg ? null : await getTemplateImage();
+  const template = customCoverImg || background ? null : await getTemplateImage();
   const w = customCoverImg ? CARD_SIZE : template ? template.width : CARD_SIZE;
   const h = customCoverImg ? CARD_SIZE : template ? template.height : CARD_SIZE;
   const canvas = createCanvas(w, h);
@@ -384,7 +380,7 @@ export async function renderProfileCardBuffer(player: PlayerProfile): Promise<Bu
   } else {
     // Clean minimalist dark slate fallback if template file is missing
     const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, '#1e293b');
+    grad.addColorStop(0, background?.color || '#1e293b');
     grad.addColorStop(1, '#0f172a');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
@@ -441,7 +437,8 @@ export async function renderProfileCardBuffer(player: PlayerProfile): Promise<Bu
   ctx.beginPath();
   ctx.arc(AVATAR_CX, AVATAR_CY, AVATAR_RING_R, 0, Math.PI * 2);
   ctx.lineWidth = 4.5;
-  ctx.strokeStyle = 'rgba(241, 245, 252, 0.94)';
+  ctx.strokeStyle = frame?.color || 'rgba(241, 245, 252, 0.94)';
+  if(frame) ctx.lineWidth=12;
   ctx.stroke();
   ctx.restore();
 

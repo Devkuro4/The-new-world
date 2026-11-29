@@ -1,3 +1,5 @@
+import { applyTextUi } from './textUi.ts';
+import { groupOf } from './community.ts';
 import { isPartyKind } from './partyGames.ts';
 import { loadCardArtwork } from './cardBattleArtwork.ts';
 import { userJid, identityJids, accountIds, selectTarget, rememberIdentity, knownIdentity, normalizeMentions } from './whatsappIdentity.ts';
@@ -19,7 +21,7 @@ import makeWASocket, {
   type WASocket,
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
-import { botState, handleIncomingMessage, aiReplyThreads, tickCardBattle, tickGroupGames, findCommand, takeAfkReturn, markMafiaReopen, clearMafiaReopen, gameClock, deferGameClock, finishMafiaRoleSetup, cancelPartyRoleSetup, persistState } from './botEngine.ts';
+import { botState, handleIncomingMessage, aiReplyThreads, tickCardBattle, tickGroupGames, findCommand, takeAfkReturn, markMafiaReopen, clearMafiaReopen, gameClock, deferGameClock, finishMafiaRoleSetup, cancelPartyRoleSetup, persistState, groupSettingsFor, recordGroupMessage, recordGroupJoin } from './botEngine.ts';
 import { getCommandImageBuffer, resolveLocalAsset } from './assets.ts';
 import type { BotReplyPayload, CommandRole } from '../src/shared/botSchema.ts';
 
@@ -90,6 +92,7 @@ const cardBattleTimer = setInterval(async () => {
 cardBattleTimer.unref();
 
 const sentMessageIds = new Set<string>();
+const observedMessageIds = new Set<string>();
 const groupMetadataCache = new Map<string, { meta: GroupMetadata; fetchedAt: number }>();
 const recentMessages = new Map<string, number[]>();
 const groupMetaPending = new Map<string, Promise<GroupMetadata | null>>();
@@ -104,14 +107,17 @@ function enqueueGameNotice(group: string, run: () => Promise<void>): Promise<voi
   return next.finally(() => { if (gameNoticeQueues.get(group) === next) gameNoticeQueues.delete(group); });
 }
 let lastReopenRetry = 0;
+let lastScheduleCheck=0;
+const scheduledInFlight=new Set<object>();
 const gameTimer = setInterval(() => {
   const sock = activeSock;
   if (!sock || status !== 'connected') return;
   for (const {group, reply} of tickGroupGames()) {
     if (!group.endsWith('@g.us')) continue;
-    const arm = deferGameClock(group, reply.handler === 'Mafia' ? 'Mafia' : reply.handler === 'Party Games' ? 'Party Games' : 'Hot Potato');
+    const arm = ['Mafia','Party Games','Hot Potato'].includes(reply.handler) ? deferGameClock(group, reply.handler as 'Mafia'|'Party Games'|'Hot Potato') : () => {};
     void enqueueGameNotice(group, async () => { try { if (activeSock === sock) await sendBotReply(sock, group, undefined, reply); } finally { arm(); } }).catch(error => console.warn('[Games] Timed notice failed:', error));
   }
+  if(Date.now()-lastScheduleCheck>=1000){lastScheduleCheck=Date.now();for(const [group,g] of Object.entries(botState.community.groups)){if(!group.endsWith('@g.us'))continue;for(const item of g.schedules){if(item.at>Date.now()||scheduledInFlight.has(item))continue;if(item.mode&&botState.activeMafia[group]?.phase==='night')continue;scheduledInFlight.add(item);void (async()=>{try{if(item.mode){await sock.groupSettingUpdate(group,item.mode);groupSettingsFor(group).isOpen=item.mode==='not_announcement';groupMetadataCache.delete(group);}else{const sent=await sock.sendMessage(group,{text:item.text||'Announcement'});trackSentId(sent?.key?.id);}g.schedules=g.schedules.filter(s=>s!==item);persistState();}catch(err){item.at=Date.now()+60000;persistState();console.warn('[Schedule] retry in 60 seconds',err);}finally{scheduledInFlight.delete(item);}})();}}}
   if (Date.now() - lastReopenRetry >= 30_000) {
     lastReopenRetry = Date.now();
     for (const group of Object.keys(botState.pendingMafiaReopen)) {
@@ -339,6 +345,33 @@ async function getGroupMeta(sock: WASocket, groupJid: string): Promise<GroupMeta
   return request;
 }
 
+// Opt-in enforcement only for explicit staff warnings; refresh roles before removing anyone.
+const warningRemovals = new Set<string>();
+export async function enforceManualWarning(sock: WASocket, group: string, actor: string, target: string, targetJid: string | null | undefined): Promise<string> {
+  const settings=groupSettingsFor(group), g=groupOf(botState.community,group);
+  if(!settings.autoWarnKick || (g.warnings[target]||0)<3 || !targetJid) return '';
+  const key=`${group}:${target}`;
+  if(warningRemovals.has(key))return '';
+  warningRemovals.add(key);
+  try {
+    const meta=await sock.groupMetadata(group); cacheMetadata(group,meta);
+    const ids=(m:GroupMetadata['participants'][number])=>accountIds(identityJids(m.id,undefined,[m]),botState.config.ownerNumber||'');
+    const victim=meta.participants.find(m=>identityJids(m.id,undefined,[m]).includes(userJid(targetJid)||'') && ids(m).includes(target));
+    const sender=meta.participants.find(m=>ids(m).includes(actor));
+    const botIds=identityJids(sock.user?.id,sock.user?.lid,meta.participants);
+    const me=meta.participants.find(m=>identityJids(m.id,undefined,[m]).some(j=>botIds.includes(j)));
+    const isAdmin=(m:typeof victim)=>m?.admin==='admin'||m?.admin==='superadmin';
+    if(!victim||!sender||(!isAdmin(sender)&&actor!=='owner-kuro'&&!identityJids(sender.id,undefined,[sender]).some(j=>j.endsWith('@s.whatsapp.net')&&settings.moderatorNumbers.includes(j.split('@')[0]))))return '⚠️ Removal skipped: current membership or staff permissions could not be verified.';
+    if(isAdmin(victim)||ids(victim).includes('owner-kuro')||victim===me||identityJids(victim.id,undefined,[victim]).some(j=>j.endsWith('@s.whatsapp.net')&&settings.moderatorNumbers.includes(j.split('@')[0])))return '🛡️ Protected staff member — removal skipped.';
+    if(!isAdmin(me))return '⚠️ Pieck must be a group admin to remove members.';
+    if(!settings.autoWarnKick||(g.warnings[target]||0)<3)return '';
+    const result=await sock.groupParticipantsUpdate(group,[victim.id],'remove');
+    if(!Array.isArray(result)||!result.length||result.some(r=>String(r.status)!=='200'))return '⚠️ WhatsApp did not confirm removal; warnings retained.';
+    delete g.warnings[target];g.logs.unshift(`${new Date().toISOString().slice(0,16)} removed ${target} after 3 staff warnings`);g.logs.splice(100);persistState();groupMetadataCache.delete(group);
+    return '✅ Member removed after three staff warnings.';
+  } catch {return '⚠️ Removal failed; warnings retained for admin review.';} finally {warningRemovals.delete(key);}
+}
+
 async function refreshGroupsList(sock: WASocket): Promise<BaileysGroupSummary[]> {
   try {
     const all = await sock.groupFetchAllParticipating();
@@ -419,6 +452,7 @@ export async function sendBotReply(
   if (reply.partySessionId && botState.partyGames[remoteJid] && botState.partyGames[remoteJid].sessionId !== reply.partySessionId) return;
   const setupGame = reply.privateMessages?.length && reply.handler === 'Mafia' ? botState.activeMafia[remoteJid] : undefined;
   if (reply.privateMessages?.length && reply.handler === 'Mafia' && !setupGame) return;
+  if(['Hot Potato','Mafia','Party Games','Game Guide'].includes(reply.handler)) reply={...reply,text:applyTextUi(reply.text)};
   const normalized = normalizeMentions(reply.text, mentions);
   mentions = normalized.mentions;
   reply = { ...reply, text: normalized.text, imageCaption: reply.imageCaption ? normalizeMentions(reply.imageCaption, [...(reply.mentions || []), ...mentions]).text : undefined };
@@ -450,7 +484,7 @@ export async function sendBotReply(
   let finalText = reply.text;
   if (reply.buttons && reply.buttons.length > 0 && !finalText.includes('▎↳')) {
     const quickLines = reply.buttons.map((b) => `${b.command} (${b.label})`).join(' · ');
-    finalText = `${finalText}\n▎\n▎↳ ${quickLines}`;
+    finalText = `${finalText}\n\n─────────────\n\n${quickLines}`;
   }
 
   let imageSent = false;
@@ -565,13 +599,21 @@ export async function sendBotReply(
     }
 
     if (!imageSent || hasExplicitImage) {
-      const plainContent =
-        mentions && mentions.length > 0
-          ? { text: finalText.slice(0, 4096), mentions }
-          : { text: finalText.slice(0, 4096) };
-      const textMessage = await sock.sendMessage(remoteJid, plainContent, { quoted });
-      trackSentId(textMessage?.key?.id);
-      if (textMessage?.key?.id) onTextSent?.(textMessage.key.id);
+      // Long menus are sent in consecutive readable chunks rather than silently cut off.
+      const chunks: string[] = [];
+      let remainder=finalText;
+      while(reply.handler==='Menu' && remainder.length>3900){
+        const boundary=remainder.lastIndexOf('\n',3900);
+        const cut=boundary>0?boundary:3900;
+        chunks.push(remainder.slice(0,cut));remainder=remainder.slice(cut).trimStart();
+      }
+      chunks.push(remainder.slice(0,4096));
+      for(const chunk of chunks){
+        const plainContent=mentions && mentions.length>0?{text:chunk,mentions}:{text:chunk};
+        const textMessage=await sock.sendMessage(remoteJid,plainContent,{quoted});
+        trackSentId(textMessage?.key?.id);
+        if(textMessage?.key?.id)onTextSent?.(textMessage.key.id);
+      }
     }
   }
 
@@ -703,7 +745,7 @@ async function handleBaileysGroupCommandSideEffects(
   const [rawCmd = ''] = text.slice(prefix.length).trim().split(/\s+/);
   const command = findCommand(rawCmd);
   if (!command?.enabled || command.isCustom || roleRank(senderRole) < roleRank(command.role)) return {};
-  if (!botState.groupSettings.isOpen && roleRank(senderRole) < roleRank('moderator')) return {};
+  if (!groupSettingsFor(remoteJid).isOpen && roleRank(senderRole) < roleRank('moderator')) return {};
   const cmd = command.name;
 
   const participants = meta?.participants || [];
@@ -883,18 +925,19 @@ async function startSocket(): Promise<WASocket> {
     try {
       groupMetadataCache.delete(ev.id);
       const meta = await getGroupMeta(sock, ev.id);
-      const groupName = meta?.subject || botState.groupSettings.groupName;
+      const groupName = meta?.subject || groupSettingsFor(ev.id).groupName;
       for (const participant of ev.participants) {
         const participantJid = typeof participant === 'string' ? participant : participant.id;
+        if(ev.action==='add') {const ids=accountIds(identityJids(participantJid,undefined,meta?.participants||[]),botState.config.ownerNumber||''); const id=ids.find(id=>Object.hasOwn(botState.players,id))||ids[0];if(id)recordGroupJoin(ev.id,{id,jid:participantJid});}
         const tag = `@${normalizeJidToNumber(participantJid)}`;
-        if (ev.action === 'add' && botState.groupSettings.welcomeEnabled) {
-          const text = botState.groupSettings.welcomeMessage
+        if (ev.action === 'add' && groupSettingsFor(ev.id).welcomeEnabled) {
+          const text = groupSettingsFor(ev.id).welcomeMessage
             .replace(/\{group\}/g, groupName)
             .replace(/@?\{user\}/g, tag);
           const sent = await sock.sendMessage(ev.id, normalizeMentions(text, [participantJid]));
           trackSentId(sent?.key?.id);
-        } else if (ev.action === 'remove' && botState.groupSettings.leaveEnabled) {
-          const text = botState.groupSettings.leaveMessage
+        } else if (ev.action === 'remove' && groupSettingsFor(ev.id).leaveEnabled) {
+          const text = groupSettingsFor(ev.id).leaveMessage
             .replace(/\{group\}/g, groupName)
             .replace(/@?\{user\}/g, tag);
           const sent = await sock.sendMessage(ev.id, normalizeMentions(text, [participantJid]));
@@ -917,9 +960,11 @@ async function startSocket(): Promise<WASocket> {
 
         const remoteJid = msg.key.remoteJid || '';
         if (!remoteJid || remoteJid === 'status@broadcast' || remoteJid.endsWith('@newsletter')) return;
+        if(msg.key.id){const key=remoteJid+':'+msg.key.id;if(observedMessageIds.has(key))return;observedMessageIds.add(key);if(observedMessageIds.size>20000)observedMessageIds.delete(observedMessageIds.values().next().value!);}
 
         const rawText = extractMessageText(msg);
-        if (!rawText) return;
+        const inner=unwrapMessage(msg.message);
+        if (!rawText && !(inner?.imageMessage||inner?.videoMessage||inner?.audioMessage||inner?.documentMessage||inner?.stickerMessage)) return;
         const isGroup = remoteJid.endsWith('@g.us');
         const isMafiaDm = !isGroup && rawText.toLowerCase().startsWith(`${prefix}mafia`);
         if (!isGroup && !isMafiaDm) return;
@@ -928,12 +973,13 @@ async function startSocket(): Promise<WASocket> {
         if (msg.key.fromMe && !isCommand) return;
         const taggedOrReplied = isBotTaggedOrReplied(sock, msg, rawText);
         const respondNormally = isCommand || taggedOrReplied || mentionsName(rawText, botState.config.botName);
-        if (!respondNormally && !Object.values(botState.players).some(player => player.afkReason)) return;
+        const moderationCheck = isGroup && groupSettingsFor(remoteJid).antilink && /(?:https?:\/\/|chat\.whatsapp\.com\/)/i.test(rawText);
+
         const text = isCommand ? rawText : stripBotMention(sock, rawText);
 
         const senderJid = userJid(msg.key.participant) ?? userJid(msg.key.participantAlt) ?? (!isGroup ? userJid(remoteJid) : undefined);
         if (!senderJid) return;
-        const meta = isGroup ? await getGroupMeta(sock, remoteJid) : null;
+        const meta = isGroup ? (respondNormally || moderationCheck ? await getGroupMeta(sock, remoteJid) : groupMetadataCache.get(remoteJid)?.meta || null) : null;
         const participants = meta?.participants ?? [];
         const senderJids = identityJids(senderJid, isGroup ? msg.key.participantAlt : msg.key.remoteJidAlt, participants);
         rememberIdentity(senderJids);
@@ -943,6 +989,7 @@ async function startSocket(): Promise<WASocket> {
         }
         const senderIds = msg.key.fromMe ? ['owner-kuro'] : accountIds(senderJids, botState.config.ownerNumber || '');
         const senderId = senderIds.find(id => Object.hasOwn(botState.players, id)) ?? senderIds[0];
+        if(isGroup && !msg.key.fromMe && senderId) recordGroupMessage(remoteJid,{id:senderId,jid:senderJid,name:msg.pushName||'Member'},rawText,!respondNormally && Boolean(rawText));
         const welcome = isGroup ? takeAfkReturn(senderId, rawText) : undefined;
         if (welcome) {
           try {
@@ -952,7 +999,6 @@ async function startSocket(): Promise<WASocket> {
             console.warn('[Baileys] AFK return notice could not be sent:', error);
           }
         }
-        if (!respondNormally) return;
         const senderNumber = normalizeJidToNumber(senderJid);
         const senderName = senderIds[0] === 'owner-kuro'
           ? botState.config.creatorName
@@ -966,14 +1012,14 @@ async function startSocket(): Promise<WASocket> {
           senderRole = 'owner';
         } else if (mappedMember?.admin === 'admin' || mappedMember?.admin === 'superadmin') {
           senderRole = 'admin';
-        } else if (verifiedPhone && botState.groupSettings.moderatorNumbers.includes(verifiedPhone)) {
+        } else if (verifiedPhone && groupSettingsFor(remoteJid).moderatorNumbers.includes(verifiedPhone)) {
           senderRole = 'moderator';
         }
 
         const gameCommand = isCommand ? findCommand(text.slice(prefix.length).trim().split(/\s+/)[0])?.name : undefined;
         const isGameGuide = isCommand && text.slice(prefix.length).trim().split(/\s+/).slice(1).join(' ').toLowerCase() === 'info';
         const rapidGame = !isGameGuide && (gameCommand === 'hotpotato' || gameCommand === 'mafia' || isPartyKind(gameCommand));
-        if (isGroup && senderRole === 'everyone' && botState.groupSettings.antism && !rapidGame) {
+        if (isGroup && senderRole === 'everyone' && groupSettingsFor(remoteJid).antism && !rapidGame) {
           const now = Date.now();
           const key = `${remoteJid}:${senderIds[0]}`;
           const times = (recentMessages.get(key) || []).filter((time) => now - time < 10_000);
@@ -987,6 +1033,8 @@ async function startSocket(): Promise<WASocket> {
             return;
           }
         }
+
+        if (!respondNormally && !(moderationCheck && senderRole === 'everyone')) return;
 
         // Instant feedback for slow media commands: react right away so people know it's working.
         if (isCommand) {
@@ -1038,6 +1086,7 @@ async function startSocket(): Promise<WASocket> {
           chatMode: isGroup ? 'group' as const : 'dm' as const,
           source: 'baileys' as const,
           groupId: isGroup ? remoteJid : undefined,
+          groupMembers: meta ? participants.flatMap(member=>{const jids=identityJids(member.id,undefined,[member]);if(jids.some(j=>identityJids(sock.user?.id,sock.user?.lid).includes(j)))return [];const ids=accountIds(jids,botState.config.ownerNumber||'');const id=ids.find(id=>Object.hasOwn(botState.players,id))||ids[0];return id?[{id,jid:member.id}]:[];}) : undefined,
           messageId: msg.key.id || undefined,
           quotedMessageId: context?.stanzaId || undefined,
           quotedSenderId: context?.participant || undefined,
@@ -1052,6 +1101,10 @@ async function startSocket(): Promise<WASocket> {
         const reply = await handleIncomingMessage(incoming);
 
         let outgoing = reply;
+        if(isGroup && cmdToken && findCommand(cmdToken)?.name==='warn' && reply.handler==='Community' && reply.status!=='error' && reply.status!=='blocked'){
+          const target=targetAccountIds?.find(id=>Object.hasOwn(botState.players,id))??targetAccountIds?.[0];
+          if(target){const note=await enforceManualWarning(sock,remoteJid,senderId,target,targetJid);if(note)outgoing={...reply,text:`${reply.text}\n\n${note}`};}
+        }
         if (effect.tagList) {
           const note = text.slice(prefix.length).trim().split(/\s+/).slice(1).join(' ');
           const isHidden = text.slice(prefix.length).trim().toLowerCase().startsWith('hidetag');
@@ -1065,6 +1118,7 @@ async function startSocket(): Promise<WASocket> {
                   .join('\n')}`,
           };
         }
+        if(effect.tagList)outgoing={...outgoing,text:applyTextUi(outgoing.text)};
         const deliver = () => sendBotReply(sock, remoteJid, msg, outgoing, effect.mentions, id => {
           const key = aiReplyThreads.get(incoming);
           if (key) linkReply(incoming, incoming.senderId, key, id);

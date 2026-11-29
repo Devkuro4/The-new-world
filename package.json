@@ -11,7 +11,9 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test:games": "node --experimental-strip-types server/test-group-games.mjs && node --experimental-strip-types server/test-party-games.mjs"
+    "test:games": "node --experimental-strip-types server/test-group-games.mjs && node --experimental-strip-types server/test-party-games.mjs",
+    "test:community": "node --experimental-strip-types server/test-community.mjs",
+    "test:cosmetics": "node --experimental-strip-types server/test-cosmetics.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

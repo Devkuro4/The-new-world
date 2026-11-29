@@ -9,7 +9,6 @@ export type CommandCategory =
   | 'Games'
   | 'Events & Guilds'
   | 'Gamble'
-  | 'Pokémon'
   | 'Interaction'
   | 'Fun'
   | 'Downloaders'
@@ -69,6 +68,7 @@ export interface PlayerProfile {
   orbs: number;
   stardust: number;
   xp: number;
+  xpVersion?: number;
   level: number;
   age: number;
   bio: string;
@@ -94,6 +94,9 @@ export interface PlayerProfile {
   lastChatXpAt?: number;
   avatarFile?: string;
   coverFile?: string;
+  cosmeticsOwned?: string[];
+  cosmeticBackground?: string;
+  cosmeticFrame?: string;
   joinedAt?: string;
   customName?: boolean;
   transactions: Array<{ id: string; summary: string; amount: number; timestamp: string }>;
@@ -111,6 +114,7 @@ export interface GroupSettings {
   leaveMessage: string;
   blacklist: string[];
   moderatorNumbers: string[];
+  autoWarnKick?: boolean;
   nsfwLocked: true;
 }
 
@@ -210,7 +214,6 @@ export const COMMAND_CATEGORIES: CommandCategory[] = [
   'Games',
   'Events & Guilds',
   'Gamble',
-  'Pokémon',
   'Interaction',
   'Fun',
   'Downloaders',
@@ -283,6 +286,25 @@ export const DEFAULT_CARDS: AnimeCard[] = [
 ];
 
 export const DEFAULT_COMMANDS: BotCommandDef[] = [
+  { name: 'jobs', category: 'Economy', description: 'Jobs features', usage: '.jobs', role: 'everyone', enabled: true },
+  { name: 'guild', category: 'Events & Guilds', description: 'Guild features', usage: '.guild', role: 'everyone', enabled: true },
+  { name: 'missions', category: 'Events & Guilds', description: 'Missions features', usage: '.missions', role: 'everyone', enabled: true },
+  { name: 'event', category: 'Events & Guilds', description: 'Event features', usage: '.event', role: 'everyone', enabled: true },
+  { name: 'marry', category: 'Fun', description: 'Marry features', usage: '.marry', role: 'everyone', enabled: true },
+  { name: 'divorce', category: 'Fun', description: 'Divorce features', usage: '.divorce', role: 'everyone', enabled: true },
+  { name: 'friend', category: 'Fun', description: 'Friend features', usage: '.friend', role: 'everyone', enabled: true },
+  { name: 'rep', category: 'Fun', description: 'Rep features', usage: '.rep', role: 'everyone', enabled: true },
+  { name: 'gift', category: 'Fun', description: 'Gift features', usage: '.gift', role: 'everyone', enabled: true },
+  { name: 'birthday', category: 'Fun', description: 'Birthday features', usage: '.birthday', role: 'everyone', enabled: true },
+  { name: 'titles', category: 'Fun', description: 'Titles features', usage: '.titles', role: 'everyone', enabled: true },
+  { name: 'title', category: 'Fun', description: 'Title features', usage: '.title', role: 'everyone', enabled: true },
+  { name: 'achievements', category: 'Fun', description: 'Achievements features', usage: '.achievements', role: 'everyone', enabled: true },
+  { name: 'anniversary', category: 'Fun', description: 'Anniversary features', usage: '.anniversary', role: 'everyone', enabled: true },
+  { name: 'trade', category: 'Economy', description: 'Trade features', usage: '.trade', role: 'everyone', enabled: true },
+  { name: 'bank', category: 'Economy', description: 'Bank features', usage: '.bank', role: 'everyone', enabled: true },
+  { name: 'groupstats', category: 'Admin', description: 'Groupstats features', usage: '.groupstats', role: 'moderator', enabled: true },
+  { name: 'schedule', category: 'Admin', description: 'Schedule features', usage: '.schedule', role: 'moderator', enabled: true },
+  { name: 'modlogs', category: 'Admin', description: 'Modlogs features', usage: '.modlogs', role: 'moderator', enabled: true },
   // General
   { name: 'menu', aliases: ['help'], category: 'General', description: 'Display the full The new world / Pieck command menu or a specific category', usage: '.menu [category]', role: 'everyone', enabled: true },
   { name: 'support', category: 'General', description: 'Show the configured support contact', usage: '.support', role: 'everyone', enabled: true },
@@ -355,6 +377,8 @@ export const DEFAULT_COMMANDS: BotCommandDef[] = [
   { name: 'bio', aliases: ['setbio'], category: 'Economy', description: 'Set your anime profile bio', usage: '.setbio <text>', role: 'everyone', enabled: true },
   { name: 'setage', category: 'Economy', description: 'Set display age on your profile', usage: '.setage <number>', role: 'everyone', enabled: true },
   { name: 'inv', aliases: ['inventory'], category: 'Economy', description: 'Inspect items and consumables in your bag', usage: '.inv', role: 'everyone', enabled: true },
+  { name: 'cosmetics', aliases: ['cosmetic'], category: 'Economy', description: 'Buy and equip profile cosmetics', usage: '.cosmetics <shop|owned|buy|equip|unequip|info>', role: 'everyone', enabled: true },
+  { name: 'warnpolicy', category: 'Admin', description: 'Configure opt-in removal after three manual warnings', usage: '.warnpolicy <on|off>', role: 'admin', enabled: true },
   { name: 'shop', category: 'Economy', description: 'Open The new world Gold item shop', usage: '.shop', role: 'everyone', enabled: true },
   { name: 'buy', category: 'Economy', description: 'Buy an item from the Gold item shop', usage: '.buy <item> [qty]', role: 'everyone', enabled: true },
   { name: 'use', category: 'Economy', description: 'Use an item from your inventory', usage: '.use <item>', role: 'everyone', enabled: true },
@@ -408,8 +432,6 @@ export const DEFAULT_COMMANDS: BotCommandDef[] = [
   { name: 'bj', category: 'Gamble', description: 'Play interactive Blackjack with Hit & Stand buttons', usage: '.bj <amount>', role: 'everyone', enabled: true },
   { name: 'rr', category: 'Gamble', description: 'High-multiplier lucky wheel spin', usage: '.rr <amount>', role: 'everyone', enabled: true },
 
-  // Pokémon
-  { name: 'pmenu', category: 'Pokémon', description: 'Open Pokémon RPG hub, catch wild spawns & inspect party', usage: '.pmenu [catch|party]', role: 'everyone', enabled: true },
 
   // Interaction (SFW Anime Reactions)
   { name: 'hug', category: 'Interaction', description: 'Send a warm anime hug GIF/reaction', usage: '.hug [@user]', role: 'everyone', enabled: true },
@@ -515,9 +537,9 @@ export const DEFAULT_COMMANDS: BotCommandDef[] = [
   { name: 'antilink', category: 'Admin', description: 'Toggle automatic link blocking in group', usage: '.antilink <on|off>', role: 'admin', enabled: true },
   { name: 'antism', category: 'Admin', description: 'Toggle anti-spam flood protection', usage: '.antism <on|off>', role: 'admin', enabled: true },
   { name: 'antigs', aliases: ['antigroupstatus'], category: 'Admin', description: 'Toggle anti-group-status mention protection', usage: '.antigs <on|off>', role: 'admin', enabled: true },
-  { name: 'warn', category: 'Admin', description: 'Issue a moderation warning (3 warns = kick)', usage: '.warn <@user>', role: 'moderator', enabled: true },
+  { name: 'warn', category: 'Admin', description: 'Issue a group-specific warning; optional removal at 3', usage: '.warn <@user> [reason]', role: 'moderator', enabled: true },
   { name: 'resetwarn', category: 'Admin', description: 'Clear warnings for a member', usage: '.resetwarn <@user>', role: 'moderator', enabled: true },
-  { name: 'gs', aliases: ['groupstats'], category: 'Admin', description: 'Show group moderation flags & activity stats', usage: '.gs', role: 'admin', enabled: true },
+  { name: 'gs', aliases: ['settings'], category: 'Admin', description: 'Show group moderation flags & activity stats', usage: '.gs', role: 'admin', enabled: true },
   { name: 'welcome', category: 'Admin', description: 'Toggle welcome greeting for new members', usage: '.welcome <on|off>', role: 'admin', enabled: true },
   { name: 'setwelcome', category: 'Admin', description: 'Customize the group welcome message', usage: '.setwelcome <message>', role: 'admin', enabled: true },
   { name: 'leave', category: 'Admin', description: 'Toggle goodbye message when members leave', usage: '.leave <on|off>', role: 'admin', enabled: true },

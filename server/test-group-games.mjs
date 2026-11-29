@@ -23,7 +23,8 @@ delete process.env.SUPABASE_URL;
 delete process.env.SUPABASE_SERVICE_ROLE_KEY;
 try {
   const {botState, handleIncomingMessage, tickGroupGames, flushStateNow, finishMafiaRoleSetup, deferGameClock} = await import('./botEngine.ts');
-  const {sendBotReply} = await import('./baileysManager.ts');
+  const {sendBotReply,enforceManualWarning} = await import('./baileysManager.ts');
+  const {groupOf,settingsFor}=await import('./community.ts');
   const group = '123@g.us';
   botState.groupSettings.isOpen = true;
   const player = i => `wa-${700+i}`;
@@ -135,6 +136,16 @@ try {
   botState.partyGames[group].deadline=Date.now()-1;
   assert.match(tickGroupGames()[0].reply.text,/ran out of time/);
   await cmd('.wordbomb end');
+  // Opt-in removal must verify current roles, and must never kick protected staff.
+  const modGroup='moderation@g.us', g=groupOf(botState.community,modGroup), gs=settingsFor(botState.community,modGroup,botState.groupSettings);
+  const actor='wa-800', victim='wa-801';g.warnings[victim]=3;let removals=0;
+  const roster=[{id:'800@s.whatsapp.net',admin:'admin'},{id:'801@s.whatsapp.net',admin:null},{id:'802@s.whatsapp.net',admin:'admin'}];
+  const modSock={user:{id:'802@s.whatsapp.net'},groupMetadata:async()=>({participants:roster}),groupParticipantsUpdate:async()=>{removals++;return [{status:'200'}]}};
+  assert.equal(await enforceManualWarning(modSock,modGroup,actor,victim,'801@s.whatsapp.net'),'');assert.equal(removals,0);
+  gs.autoWarnKick=true;roster[1].admin='admin';assert.match(await enforceManualWarning(modSock,modGroup,actor,victim,'801@s.whatsapp.net'),/Protected/);assert.equal(removals,0);
+  roster[1].admin=null;roster[0].admin=null;assert.match(await enforceManualWarning(modSock,modGroup,actor,victim,'801@s.whatsapp.net'),/permissions/);assert.equal(removals,0);
+  roster[0].admin='admin';assert.match(await enforceManualWarning(modSock,modGroup,actor,victim,'801@s.whatsapp.net'),/removed/);assert.equal(removals,1);assert.equal(g.warnings[victim],undefined);
+  console.log('PASS: opt-in three-warning removal, fresh permissions, protected staff and warning settlement');
   function deferGameClockForParty(){return deferGameClock(group,'Party Games');}
   flushStateNow();
   console.log('PASS: identity mapping, duplicate joins, owner/host stop, potato timer/reset/explosion, Mafia role delivery, night/day modes, vote timers, inactivity and role DM failure.');

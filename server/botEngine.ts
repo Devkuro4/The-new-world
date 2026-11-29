@@ -1,3 +1,6 @@
+import { cosmeticCommand } from './cosmetics.ts';
+import { settleWars, newCommunity, communityCommand, COMMUNITY_COMMANDS, extra, groupOf, settingsFor, observe, observeJoin, passive, progress, panel, tag as communityTag, type Community, type Member } from './community.ts';
+import { levelForXp, migrateXp } from './progression.ts';
 import { gameGuide } from './gameGuides.ts';
 import { PARTY_DEFS, isPartyKind, createPartyEngine, deferPartyClock, type PartyGame, type PartyScores } from './partyGames.ts';
 import { type CardArtwork, loadCardArtwork } from './cardBattleArtwork.ts';
@@ -83,6 +86,7 @@ export interface AiConversationTurn {
 type MafiaRole = 'mafia' | 'doctor' | 'detective' | 'civilian';
 interface MafiaPlayer { id: string; name: string; jid: string; role: MafiaRole; alive: boolean; missedVotes?: number }
 interface MafiaGame {
+  rewarded?: boolean;
   rolesPending?: boolean;
   deadline?: number;
   expiresAt?: number;
@@ -107,6 +111,7 @@ interface HotPotatoGame {
 }
 
 export interface BotState {
+  community: Community;
   cardBattle?: Record<string, any>;
   config: BotConfig;
   groupSettings: GroupSettings;
@@ -229,6 +234,7 @@ const SEED_PLAYERS: Record<string, PlayerProfile> = {
 function createInitialState(): BotState {
   return {
     config: { ...DEFAULT_BOT_CONFIG },
+    community: newCommunity(),
     groupSettings: { ...DEFAULT_GROUP_SETTINGS, blacklist: [...DEFAULT_GROUP_SETTINGS.blacklist] },
     commands: DEFAULT_COMMANDS.map((c) => ({ ...c, aliases: c.aliases ? [...c.aliases] : undefined })),
     cards: DEFAULT_CARDS.map((c) => ({ ...c })),
@@ -319,7 +325,7 @@ function loadState(cloudRaw?: string): BotState {
             if (!prior || prior.isCustom) return command;
             return { ...command, enabled: command.name === 'play' ? true : prior.enabled ?? command.enabled, customReply: prior.customReply };
           });
-          const custom = saved.filter((command) => command.isCustom);
+          const custom = saved.filter((command) => command.isCustom && command.name!=='pmenu');
           return [...custom, ...builtIns];
         })(),
         cards: (() => {
@@ -404,11 +410,11 @@ export function tickCardBattle(): Array<{group: string; text: string; artwork?: 
 }
 
 const MIN_WAGER = 50;
-const MAX_WAGER = 50_000;
+const MAX_WAGER = 5_000;
 const LOTTERY_TICKET_PRICE = 250;
 const LOTTERY_DRAW_THRESHOLD = 5;
 const LOTTERY_BASE_SEED = 1000;
-const WORK_COOLDOWN_MS = 3 * 60_000;
+const WORK_COOLDOWN_MS = 60 * 60_000;
 const FISH_COOLDOWN_MS = 5 * 60_000;
 const DAILY_COOLDOWN_MS = 20 * 60 * 60_000;
 const ROB_COOLDOWN_MS = 10 * 60_000;
@@ -443,7 +449,7 @@ const SHOP_ITEMS: ShopItemDef[] = [
     name: 'XP Charm',
     buyPrice: 1000,
     sellPrice: 550,
-    summary: 'Grants +300 XP immediately (.use charm)',
+    summary: 'Grants +25 XP immediately (.use charm)',
   },
   {
     id: 'shield',
@@ -482,7 +488,7 @@ function safeInt(value: unknown, fallback = 0): number {
 }
 
 function calculateLevelFromXp(xp: number): number {
-  return Math.max(1, Math.floor(Math.sqrt(Math.max(0, xp) / 25)));
+  return levelForXp(xp);
 }
 
 function awardXp(
@@ -503,6 +509,7 @@ function awardXp(
 }
 
 function normalizePlayer(player: PlayerProfile): PlayerProfile {
+  migrateXp(player);
   const xp = safeInt(player.xp, 0);
   const cleanInventory: Record<string, number> = {};
   if (player.inventory && typeof player.inventory === 'object') {
@@ -520,6 +527,7 @@ function normalizePlayer(player: PlayerProfile): PlayerProfile {
     stardust: safeInt(player.stardust, 0),
     xp,
     level: calculateLevelFromXp(xp),
+    xpVersion: 2,
     age: Math.min(99, Math.max(13, safeInt(player.age, 18))),
     warnings: safeInt(player.warnings, 0),
     shamePoints: safeInt(player.shamePoints, 0),
@@ -664,6 +672,7 @@ function ensurePlayer(senderId: string, senderName: string, role: CommandRole): 
       orbs: 5,
       stardust: 200,
       xp: 0,
+      xpVersion: 2,
       level: 1,
       age: 18,
       bio: '',
@@ -728,28 +737,10 @@ function formatMemberSince(joinedAt?: string): string {
 }
 
 function buildProfileTextUi(player: PlayerProfile): string {
-  const rank = getPlayerRank(player.level);
-  const displayName = player.name.trim() || 'Unnamed player';
-  const bio = (player.bio || '').replace(/\s+/g, ' ').trim();
-  const affiliation = formatRoleAffiliation(player.role);
-  const guild = player.guild || 'None';
-  const status = player.afkReason ? `AFK (${player.afkReason})` : 'Active';
-  const restrictions = player.warnings > 0 ? `${player.warnings} Warning${player.warnings === 1 ? '' : 's'}` : 'None';
-  const memberSince = formatMemberSince(player.joinedAt);
-
-  return [
-    '━〔 𝗨𝗦𝗘𝗥 𝗣𝗥𝗢𝗙𝗜𝗟𝗘 〕━',
-    `✠ Username: ${displayName}`,
-    `✠ Rank: ${rank}`,
-    `✠ Bio: ${bio}`,
-    `✠ Affiliation: ${affiliation}`,
-    `✠ Guild: ${guild}`,
-    `✠ Status: ${status}`,
-    `✠ Restrictions: ${restrictions}`,
-    `✠ Member Since: ${memberSince}`,
-    '',
-    '━━━━━━━━━━━━━━━━━━',
-  ].join('\n');
+  const x=extra(botState.community,player.id);
+  const guild=Object.values(botState.community.groups).flatMap(g=>Object.values(g.guilds)).find(g=>Object.hasOwn(g.members,player.id))?.name||player.guild||'None';
+  const partner=x.partner?communityTag(x.partner).text:'None';
+  return `*「 👤 PLAYER PROFILE 」*\n\n${communityTag(player.id).jid?communityTag(player.id).text:player.name}\n\n─────────────\n\n💰 Wallet: ${player.wallet.toLocaleString()}\n\n🏦 Bank: ${player.bank.toLocaleString()}\n\n💍 Partner: ${partner}\n\n⚔️ Guild: ${guild}\n\n💼 Job: ${x.job||'Courier'}\n\n🏆 Games won: ${x.wins||0}\n\n─────────────\n\n${botState.config.prefix}achievements · ${botState.config.prefix}titles`;
 }
 
 async function resolveCommandMediaBytes(
@@ -1399,7 +1390,6 @@ const CATEGORY_LABELS: Record<CommandCategory, string> = {
   Games: '🎮 GAMES 🎮',
   'Events & Guilds': '🎉 EVENTS & GUILDS 🏰',
   Gamble: '🎰 GAMBLE 🎰',
-  Pokémon: '🐉 POKÉMON 🐉',
   Interaction: '👤 INTERACTION 👤',
   Fun: '👤 FUN 👤',
   Downloaders: '📲 DOWNLOADERS 📲',
@@ -1572,6 +1562,7 @@ type IncomingParams = AiContext & {
   reactionTargetJid?: string;
   senderAccountIds?: string[];
   targetAccountIds?: string[];
+  groupMembers?: Member[];
   hasTargetMention?: boolean;
 };
 export function handleIncomingMessage(params: IncomingParams): Promise<BotReplyPayload> {
@@ -1600,6 +1591,13 @@ function clearAfk(player?: PlayerProfile): string | undefined {
   return `👋 Welcome back, ${player.name}! You were AFK${elapsed ? ` for ${elapsed}` : ''}. Reason: ${reason}`;
 }
 
+export function groupSettingsFor(group?:string) { return settingsFor(botState.community,group,botState.groupSettings); }
+export function recordGroupMessage(group:string, member:Member, text:string, eligible:boolean) {
+  observe(botState.community,group,member);
+  if(eligible){const p=ensurePlayer(member.id,member.name||'Member',botState.players[member.id]?.role||'everyone');if(passive(botState.community,p,text))awardXp(p,1);}
+  persistState();
+}
+export function recordGroupJoin(group:string, member:Member){observeJoin(botState.community,group,member);persistState();}
 export function takeAfkReturn(senderId: string, text: string): string | undefined {
   const input = text.trim();
   if (!input) return undefined;
@@ -1624,7 +1622,7 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
 
   try {
     // Check group mute / antilink
-    if (params.chatMode === 'group' && !botState.groupSettings.isOpen && roleLevel(params.senderRole) < 2) {
+    if (params.chatMode === 'group' && !groupSettingsFor(params.groupId).isOpen && roleLevel(params.senderRole) < 2) {
       reply = {
         text: `*Group Muted* — Only group admins can message right now. An admin can run *${prefix}open* or *${prefix}unmute*.`,
         handler: 'Group Moderation',
@@ -1636,14 +1634,16 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
 
     if (
       params.chatMode === 'group' &&
-      botState.groupSettings.antilink &&
+      groupSettingsFor(params.groupId).antilink &&
       roleLevel(params.senderRole) < 2 &&
       /(https?:\/\/|chat\.whatsapp\.com\/)/i.test(input) &&
       !input.startsWith(prefix)
     ) {
-      player.warnings += 1;
+      const g=groupOf(botState.community,params.groupId||'simulator');
+      g.warnings[player.id]=(g.warnings[player.id]||0)+1;
+      persistState();
       reply = {
-        text: `⚠️ *Antilink Triggered*\n@${player.name}, external links are blocked in *${botState.groupSettings.groupName}*.\nWarnings: ${player.warnings}/3`,
+        text: `⚠️ *Antilink Triggered*\n@${player.name}, external links are blocked in *${groupSettingsFor(params.groupId).groupName}*.\nWarnings: ${g.warnings[player.id]}/3`,
         handler: 'Antilink Guard',
         status: 'blocked',
       };
@@ -1678,16 +1678,6 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
         reply = {
           text: aiText,
           handler: `Groq AI (${GROQ_MODEL})`,
-        };
-      }
-      if (Date.now() - (player.lastChatXpAt || 0) >= 15_000) {
-        awardXp(player, 8);
-        player.lastChatXpAt = Date.now();
-      }
-      if (player.level > levelBefore) {
-        reply = {
-          ...reply,
-          text: `${reply.text}\n\n⬆️ *LEVEL UP!* Lv.${levelBefore} → *Lv.${player.level}* (${getPlayerRank(player.level)})`,
         };
       }
       recordLog(params, input, reply, Date.now() - started);
@@ -1767,17 +1757,27 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
       return reply;
     }
 
-    const DEDICATED_XP_COMMANDS = new Set([
-      'work', 'fish', 'daily', 'card', 'rc', 'sc', 'claim', 'use', 'rob', 'heist',
-      'slots', 'cf', 'dice', 'db', 'dp', 'roulette', 'horse', 'rr', 'gamble', 'bj',
-      'aquiz', 'c4', 'wcg', 'chess', 'enter', 'pmenu',
-    ]);
-    const PASSIVE_EXEMPT_COMMANDS = new Set([
-      'menu', 'help', 'p', 'profile', 'xp', 'level', 'rank', 'setpp', 'setcover',
-      'edit', 'bio', 'setage', 'rename', 'setxp', 'bal', 'balance', 'inv', 'inventory',
-      'rich', 'richg', 'lb', 'leaderboard', 'stlb', 'myshame', 'mycds', 'transactions',
-      'mafia', 'hotpotato', 'rules', 'support', 'community', 'addbot', 'test', 'stats', 'bots', 'url', 'otp', 'owner', 'mods', 'mem', 'memories',
-    ]);
+    const gamble = ['slots','cf','dice','db','dp','roulette','horse','rr','gamble','bj','lottery','lotto'].includes(cmdDef.name);
+    if (gamble && !(cmdDef.name === 'bj' && ['hit','stand'].includes(restTokens[0]?.toLowerCase()))) {
+      const x=extra(botState.community,player.id);
+      if (Date.now()-(x.lastBet||0)<10000) return {text:'⏳ Wait 10 seconds between bets.',handler:'Gamble',status:'blocked'};
+      x.lastBet=Date.now();
+    }
+    if (cmdDef.name==='cosmetics' || cmdDef.name==='shop' && argStr.toLowerCase()==='cosmetics') {
+      const result=cosmeticCommand(player,cmdDef.name==='shop'?['shop']:restTokens,prefix,addTransaction);
+      recordLog(params,input,result,Date.now()-started);persistState();return result;
+    }
+    if (cmdDef.name==='warnpolicy') {
+      if (!params.groupId || !['admin','owner'].includes(params.senderRole)) return {text:'Group admins only.',handler:'Admin',status:'error'};
+      const settings=groupSettingsFor(params.groupId);
+      if (['on','off'].includes(argStr.toLowerCase())) {settings.autoWarnKick=argStr.toLowerCase()==='on';persistState();}
+      return {text:`Manual warning removal: ${settings.autoWarnKick?'ON':'OFF'} (3 warnings). Use ${prefix}warnpolicy on/off.`,handler:'Admin'};
+    }
+    if (COMMUNITY_COMMANDS.includes(cmdDef.name) || cmdDef.name==='gs' && argStr==='activity') {
+      const targetId=params.targetAccountIds?.find(id=>Object.hasOwn(botState.players,id))??params.targetAccountIds?.[0];
+      const result=communityCommand(cmdDef.name,restTokens,{state:botState.community,players:botState.players,player,group:params.groupId,members:params.groupMembers,target:targetId,targetJid:params.reactionTargetJid,senderJid:params.reactionSenderJid,role:params.senderRole,prefix,award:awardXp,transaction:addTransaction});
+      if(result){recordLog(params,input,result,Date.now()-started);persistState();return result;}
+    }
 
     if (CARD_BATTLE_COMMANDS.has(cmdDef.name)) {
       const draft = structuredClone(botState.cardBattle || {});
@@ -1797,7 +1797,7 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
         return phone ? `${phone[1]}@s.whatsapp.net` : undefined;
       };
       const result = cardBattleAdapter.run(draft, {
-        player: accountForBattle(params.senderAccountIds ?? [player.id]), group: params.groupId || `simulator:${botState.groupSettings.groupName}`, prefix,
+        player: accountForBattle(params.senderAccountIds ?? [player.id]), group: params.groupId || `simulator:${groupSettingsFor(params.groupId).groupName}`, prefix,
         target, label: labelFn, mention: mentionFn,
       }, aliases[subcommand] || subcommand, token === 'cb' ? restTokens.slice(1) : restTokens);
       botState.cardBattle = draft;
@@ -1861,18 +1861,8 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
       params.quotedImageUrl,
       params
     );
-    if (
-      reply.status !== 'blocked' &&
-      reply.status !== 'error' &&
-      !isPartyKind(cmdDef.name) &&
-      !DEDICATED_XP_COMMANDS.has(cmdDef.name) &&
-      !PASSIVE_EXEMPT_COMMANDS.has(cmdDef.name)
-    ) {
-      awardXp(player, 10);
-    }
-
-    let finalText = cmdDef.category === 'Games' ? reply.text : applyTextUi(reply.text);
-    let finalCaption = reply.imageCaption;
+    let finalText = ['Economy','Gamble','Games','Events & Guilds','Fun','Interaction','Admin','General'].includes(cmdDef.category) ? applyTextUi(reply.text) : reply.text;
+    let finalCaption = reply.imageCaption && ['Economy','Gamble','Games','Events & Guilds','Fun','Interaction','Admin','General'].includes(cmdDef.category) ? applyTextUi(reply.imageCaption) : reply.imageCaption;
     if (player.level > levelBefore && cmdDef.name !== 'setxp') {
       const levelUpBanner = `\n\n⬆️ *LEVEL UP!* Lv.${levelBefore} → *Lv.${player.level}* (${getPlayerRank(player.level)})`;
       if (!finalText.includes('━〔')) {
@@ -1942,9 +1932,9 @@ function markGameReopen(game: MafiaGame): void {
 // Give the recipient a full turn after the WhatsApp notice is actually sent.
 // The bounded delivery grace still allows recovery if a send stalls or the bot restarts.
 function partyEngine() {
-  return createPartyEngine(botState.partyGames, botState.partyScores, (id, amount, xp, title) => {
+  return createPartyEngine(botState.partyGames, botState.partyScores, (id, amount, xp, title, group) => {
     const player = botState.players[id];
-    if (player) { player.wallet += amount; awardXp(player, xp); addTransaction(player, `${title} Win`, amount); }
+    if (player) { player.wallet += amount; awardXp(player, Math.min(25,xp)); progress(botState.community,id,group,'win'); addTransaction(player, `${title} Win`, amount); }
   }, () => botState.config.prefix || '.');
 }
 export function cancelPartyRoleSetup(group: string, game: PartyGame) {
@@ -1984,6 +1974,7 @@ const alive = (current: MafiaGame) => current.players.filter(member => member.al
       const mafia = alive(current).filter(member => member.role === 'mafia').length;
       const town = alive(current).length - mafia;
       if (mafia === 0 && town === 0) return '🏚️ The town is empty. Nobody wins.';
+      if (mafia === 0 || mafia >= town) {const group=Object.entries(botState.activeMafia).find(([,g])=>g===current)?.[0]; if(group&&!current.rewarded){current.rewarded=true;for(const m of current.players.filter(m=>m.alive&&(mafia===0?m.role!=='mafia':m.role==='mafia'))){const p=botState.players[m.id];if(p){p.wallet+=250;awardXp(p,20);progress(botState.community,p.id,group,'win');addTransaction(p,'Mafia Win',250);}}}}
       if (mafia === 0) return '🏘️ The church bells thunder across the rooftops. *The Town wins!* Every Mafia member has been unmasked.';
       if (mafia >= town) return '🔪 The last resistance falls silent as shadows claim the streets. *The Mafia wins!* They now control the town.';
       return undefined;
@@ -2065,7 +2056,8 @@ function explodePotato(group: string, game: HotPotatoGame, reason: string): BotR
   const scene = `💥 The potato exploded on *${potatoTag(target)}*! ${reason}`;
   if (survivors.length <= 1) {
     delete botState.activeHotPotato[group];
-    return { text: `${scene}\n\n${survivors.length ? `🏆 *${potatoTag(survivors[0])} wins Hot Potato!*` : 'Game ended.'}`, mentions: potatoMentions(target, survivors[0]), handler: 'Hot Potato' };
+    if(survivors[0]){const player=botState.players[survivors[0].id];if(player){player.wallet+=250;awardXp(player,20);progress(botState.community,player.id,group,'win');addTransaction(player,'Hot Potato Win',250);}}
+    return { text: `${scene}\n\n${survivors.length ? `🏆 *${potatoTag(survivors[0])} wins Hot Potato!*\n💰 +250 coins · ✨ +20 XP` : 'Game ended.'}`, mentions: potatoMentions(target, survivors[0]), handler: 'Hot Potato' };
   }
   const holder = survivors[Math.floor(Math.random() * survivors.length)];
   game.round += 1; game.passesLeft = 3 + Math.floor(Math.random() * 4); game.holderId = holder.id; game.deadline = Date.now() + 10_000;
@@ -2095,9 +2087,11 @@ export function tickGroupGames(now = Date.now()): Array<{group: string; reply: B
       notices.push({group, reply: explodePotato(group, game, 'Time ran out.')}); changed = true;
     }
   }
+  const wars = settleWars(botState.community,botState.players,awardXp,now);
+  notices.push(...wars);
   const partyNotices = partyEngine().tick(now);
   notices.push(...partyNotices);
-  if (changed || partyNotices.length) persistState();
+  if (changed || partyNotices.length || wars.length) persistState();
   return notices;
 }
 
@@ -2143,7 +2137,7 @@ async function executeBuiltInCommand(
   }
   if (cmd === 'community') {
     return {
-      text: `*🌐 ${botState.config.bannerTitle} Official Community*\n${botState.config.communityInfo}\n\nActive Group: *${botState.groupSettings.groupName}*`,
+      text: `*🌐 ${botState.config.bannerTitle} Official Community*\n${botState.config.communityInfo}\n\nActive Group: *${groupSettingsFor(aiContext?.groupId).groupName}*`,
       handler: 'General',
     };
   }
@@ -2195,7 +2189,7 @@ async function executeBuiltInCommand(
   }
   if (cmd === 'mods') {
     const admins = Object.values(botState.players).filter((user) => user.role === 'owner' || user.role === 'admin');
-    const moderators = botState.groupSettings.moderatorNumbers;
+    const moderators = groupSettingsFor(aiContext?.groupId).moderatorNumbers;
     return {
       text: [
         '*Pieck team*',
@@ -2211,10 +2205,10 @@ async function executeBuiltInCommand(
     if (!/^\+?[0-9 ()-]+$/.test(argStr) || number.length < 7 || number.length > 15) {
       return { text: `Usage: *${p}${cmd} <country-code phone number>*`, handler: 'Moderation', status: 'error' };
     }
-    const current = new Set(botState.groupSettings.moderatorNumbers);
+    const current = new Set(groupSettingsFor(aiContext?.groupId).moderatorNumbers);
     if (cmd === 'addmod') current.add(number);
     else current.delete(number);
-    botState.groupSettings.moderatorNumbers = Array.from(current);
+    groupSettingsFor(aiContext?.groupId).moderatorNumbers = Array.from(current);
     return {
       text: cmd === 'addmod'
         ? `+${number} is now a Pieck moderator.`
@@ -2876,42 +2870,12 @@ async function executeBuiltInCommand(
   }
 
   if (cmd === 'work') {
-    const remaining = WORK_COOLDOWN_MS - (Date.now() - (player.lastWork || 0));
-    if (remaining > 0) {
-      return {
-        text: `You already completed a guild shift. Rest for *${formatDuration(remaining)}*.`,
-        handler: 'Economy',
-        status: 'blocked',
-      };
-    }
-    const jobs = [
-      'Tempest Guild Courier',
-      'Manga Archive Clerk',
-      'Ramen Stand Assistant',
-      'Dungeon Supply Porter',
-      'Scout Regiment Messenger',
-    ];
-    const job = jobs[Math.floor(Math.random() * jobs.length)];
-    const levelBonus = Math.min(150, player.level * 5);
-    const earned = 200 + Math.floor(Math.random() * 151) + levelBonus;
-    player.lastWork = Date.now();
-    player.wallet += earned;
-    awardXp(player, 35);
-    addTransaction(player, `Work (${job})`, earned);
-    return {
-      text: [
-        '*Guild shift complete*',
-        `Role  •  ${job}`,
-        `Earned  •  +${formatGold(earned)}`,
-        `XP  •  +35`,
-        `Wallet  •  ${formatGold(player.wallet)}`,
-      ].join('\n'),
-      handler: 'Economy',
-      buttons: [
-        { id: 'dep_all', label: 'Deposit All', command: `${p}dep all` },
-        { id: 'balance', label: 'Balance', command: `${p}bal` },
-      ],
-    };
+    const remaining=WORK_COOLDOWN_MS-(Date.now()-(player.lastWork||0));
+    if(remaining>0)return {text:`⏳ You can work again in ${formatDuration(remaining)}.`,handler:'Economy',status:'blocked'};
+    const x=extra(botState.community,player.id),job=x.job||'Courier';x.shifts=(x.shifts||0)+1;
+    const grade=1+Math.floor(x.shifts/20),earned=Math.min(1000,300+grade*50+Math.floor(Math.random()*101)),xp=5+Math.min(5,grade-1);
+    player.lastWork=Date.now();player.wallet+=earned;awardXp(player,xp);progress(botState.community,player.id,aiContext?.groupId,'work');addTransaction(player,`Work (${job})`,earned);
+    return {text:panel('💼 WORK',[`You completed your shift as a ${job}.`,`💰 Earnings: +${earned}`,`✨ XP: +${xp}`,`📈 Grade ${grade} · ${x.shifts} shifts`],'Next shift: 1 hour'),handler:'Economy'};
   }
 
   if (cmd === 'fish') {
@@ -2968,11 +2932,13 @@ async function executeBuiltInCommand(
         status: 'blocked',
       };
     }
-    const reward = botState.config.dailyReward;
+    const x=extra(botState.community,player.id);
+    x.streak=Date.now()-(player.lastDaily||0)<48*3600000?(x.streak||0)+1:1;
+    const reward = Math.round(botState.config.dailyReward*(1+Math.min(6,x.streak-1)*0.05));
     player.wallet += reward;
     player.orbs += 3;
     player.stardust += 120;
-    awardXp(player, 60);
+    awardXp(player, 10);
     player.lastDaily = Date.now();
     addTransaction(player, 'Daily reward', reward);
     return {
@@ -2981,11 +2947,10 @@ async function executeBuiltInCommand(
         `Gold  •  +${formatGold(reward)}`,
         'Orbs  •  +3',
         'Stardust  •  +120',
-        'XP  •  +60',
+        'XP  •  +10',
+        `🔥 Streak: ${x.streak} days`,
         `Wallet  •  ${formatGold(player.wallet)}`,
       ].join('\n'),
-      imageUrl: await fetchSfwAnimeImage('maid'),
-      imageCaption: 'Daily reward',
       handler: 'Economy',
     };
   }
@@ -3267,7 +3232,8 @@ async function executeBuiltInCommand(
     const profileText = buildProfileTextUi(target);
     const cardBuf = await renderProfileCardBuffer(target).catch(() => null);
     return {
-      text: profileText,
+      text: cardBuf ? profileText : `${profileText}\n\n⭐ Level: ${target.level} · ${getPlayerRank(target.level)}`,
+      mentions: [communityTag(target.id, target.id===player.id?aiContext?.reactionSenderJid:aiContext?.reactionTargetJid).jid, communityTag(extra(botState.community,target.id).partner||'').jid].filter((v):v is string=>Boolean(v)),
       imageUrl: cardBuf ? `/api/profile-card/${encodeURIComponent(target.id)}?v=${Date.now()}` : undefined,
       imageBuffer: cardBuf ?? undefined,
       imageCaption: profileText,
@@ -3348,6 +3314,7 @@ async function executeBuiltInCommand(
           (item) => `• *${item.name}* — *${formatGold(item.buyPrice)}* (\`${p}buy ${item.id}\`)\n  _${item.summary}_`
         ),
         `\nBuy items with *${p}buy <item> [qty]* or sell loot with *${p}sell <item> [qty|all]*.`,
+        `🎨 Profile cosmetics: ${p}cosmetics`,
       ].join('\n'),
       handler: 'Economy',
       buttons: [
@@ -3420,9 +3387,9 @@ async function executeBuiltInCommand(
     }
     if (key === 'Luck Potion') {
       player.luckBoostUntil = Date.now() + 15 * 60_000;
-      awardXp(player, 50);
+      awardXp(player, 0);
       return {
-        text: `🍀 Activated *Luck Potion*! (+4% gamble, fishing & rob odds for *15 min*, plus *+50 XP*).`,
+        text: `🍀 Activated *Luck Potion*! (+4% gamble, fishing & rob odds for *15 min*).`,
         handler: 'Economy',
       };
     }
@@ -3434,14 +3401,14 @@ async function executeBuiltInCommand(
       };
     }
     if (key === 'XP Charm') {
-      awardXp(player, 300);
+      awardXp(player, 25);
       return {
-        text: `✨ Activated *XP Charm*! Gained *+300 XP* (Now Lv.*${player.level}*).`,
+        text: `✨ Activated *XP Charm*! Gained *+25 XP* (Now Lv.*${player.level}*).`,
         handler: 'Economy',
       };
     }
-    awardXp(player, 150);
-    return { text: `✨ Activated *${key}*! Gained +150 XP.`, handler: 'Economy' };
+    awardXp(player, 10);
+    return { text: `✨ Activated *${key}*! Gained +10 XP.`, handler: 'Economy' };
   }
 
   if (cmd === 'sell') {
@@ -3669,11 +3636,10 @@ async function executeBuiltInCommand(
       const stolen = Math.min(1200, Math.max(50, Math.round(target.wallet * pct)));
       target.wallet -= stolen;
       player.wallet += stolen;
-      awardXp(player, 35);
       addTransaction(player, `Robbed ${target.name}`, stolen);
       addTransaction(target, `Robbed by ${player.name}`, -stolen);
       return {
-        text: `🕶️ *Pickpocket Succeeded!*\n*${player.name}* stole *${formatGold(stolen)}* from *@${target.name}*'s wallet! (+35 XP)`,
+        text: `🕶️ *Pickpocket Succeeded!*\n*${player.name}* stole *${formatGold(stolen)}* from *@${target.name}*'s wallet!`,
         handler: 'Economy',
       };
     }
@@ -3681,13 +3647,12 @@ async function executeBuiltInCommand(
     player.wallet -= fine;
     target.wallet += fine;
     player.shamePoints += 1;
-    awardXp(player, 10);
     if (fine > 0) {
       addTransaction(player, `Caught robbing ${target.name}`, -fine);
       addTransaction(target, `Robbery fine from ${player.name}`, fine);
     }
     return {
-      text: `🚨 Caught red-handed trying to rob *${target.name}*! Paid *${formatGold(fine)}* fine and gained +1 Shame Point. (+10 XP)`,
+      text: `🚨 Caught red-handed trying to rob *${target.name}*! Paid *${formatGold(fine)}* fine and gained +1 Shame Point.`,
       handler: 'Economy',
     };
   }
@@ -3702,20 +3667,18 @@ async function executeBuiltInCommand(
     if (Math.random() < successChance) {
       const loot = 900 + Math.floor(Math.random() * 601);
       player.wallet += loot;
-      awardXp(player, 55);
       addTransaction(player, 'Dungeon Vault Heist', loot);
       return {
-        text: `🕶️ *Dungeon Vault Heist Succeeded!*\n*${player.name}* escaped with *+${formatGold(loot)}*! (+55 XP)`,
+        text: `🕶️ *Dungeon Vault Heist Succeeded!*\n*${player.name}* escaped with *+${formatGold(loot)}*!`,
         handler: 'Economy',
       };
     }
     const fine = Math.min(player.wallet, 400);
     player.wallet -= fine;
     player.shamePoints += 1;
-    awardXp(player, 15);
     if (fine > 0) addTransaction(player, 'Failed Heist Fine', -fine);
     return {
-      text: `🚨 Caught by the guild guards! Lost *${formatGold(fine)}* and gained +1 Shame Point. (+15 XP)`,
+      text: `🚨 Caught by the guild guards! Lost *${formatGold(fine)}* and gained +1 Shame Point.`,
       handler: 'Economy',
     };
   }
@@ -3760,10 +3723,9 @@ async function executeBuiltInCommand(
       const delta = won ? bet : -bet;
       player.wallet += delta;
       const xpGain = won ? 20 : 8;
-      awardXp(player, xpGain);
       addTransaction(player, `Coinflip (${side})`, delta);
       return {
-        text: `*🪙 Coinflip Result*\nCall: *${side.toUpperCase()}* · Landed: *${landed.toUpperCase()}*\n${won ? `✅ Won *+${formatGold(bet)}*!` : `❌ Lost *${formatGold(bet)}*.`} (+${xpGain} XP)\nWallet: *${formatGold(player.wallet)}*`,
+        text: `*🪙 Coinflip Result*\nCall: *${side.toUpperCase()}* · Landed: *${landed.toUpperCase()}*\n${won ? `✅ Won *+${formatGold(bet)}*!` : `❌ Lost *${formatGold(bet)}*.`}\nWallet: *${formatGold(player.wallet)}*`,
         handler: 'Gamble',
       };
     }
@@ -3786,11 +3748,10 @@ async function executeBuiltInCommand(
       const delta = won ? (color === 'green' ? bet * 35 : bet) : -bet;
       player.wallet += delta;
       const xpGain = won ? 20 : 8;
-      awardXp(player, xpGain);
       addTransaction(player, `Roulette (${color})`, delta);
       const badge = landedColor === 'green' ? '🟢' : landedColor === 'red' ? '🔴' : '⚫';
       return {
-        text: `*🎡 Roulette Spin*\nBall landed on: ${badge} *${landedColor.toUpperCase()} (${pocket})*\n${won ? `🎉 Won *+${formatGold(delta)}*!` : `💸 Lost *${formatGold(bet)}*.`} (+${xpGain} XP)\nWallet: *${formatGold(player.wallet)}*`,
+        text: `*🎡 Roulette Spin*\nBall landed on: ${badge} *${landedColor.toUpperCase()} (${pocket})*\n${won ? `🎉 Won *+${formatGold(delta)}*!` : `💸 Lost *${formatGold(bet)}*.`}\nWallet: *${formatGold(player.wallet)}*`,
         handler: 'Gamble',
       };
     }
@@ -3812,10 +3773,9 @@ async function executeBuiltInCommand(
       const delta = won ? Math.round(bet * 2.8) : -bet;
       player.wallet += delta;
       const xpGain = won ? 20 : 8;
-      awardXp(player, xpGain);
       addTransaction(player, `Horse Derby (Lane ${lane})`, delta);
       return {
-        text: `*🐎 Chocobo & Horse Derby*\nYour Pick: Lane *#${lane}* · Winner: Lane *#${winnerLane}*\n${won ? `🏆 Won *+${formatGold(delta)}*!` : `💸 Lost *${formatGold(bet)}*.`} (+${xpGain} XP)\nWallet: *${formatGold(player.wallet)}*`,
+        text: `*🐎 Chocobo & Horse Derby*\nYour Pick: Lane *#${lane}* · Winner: Lane *#${winnerLane}*\n${won ? `🏆 Won *+${formatGold(delta)}*!` : `💸 Lost *${formatGold(bet)}*.`}\nWallet: *${formatGold(player.wallet)}*`,
         handler: 'Gamble',
       };
     }
@@ -3842,10 +3802,9 @@ async function executeBuiltInCommand(
       const delta = jackpot ? bet * 4 : pair ? Math.round(bet * 0.6) : -bet;
       player.wallet += delta;
       const xpGain = delta >= 0 ? 20 : 8;
-      awardXp(player, xpGain);
       addTransaction(player, 'Slots Spin', delta);
       return {
-        text: `*🎰 ${botState.config.bannerTitle} Slots*\n[ ${r1} | ${r2} | ${r3} ]\n\n${delta >= 0 ? `🎉 Won *+${formatGold(delta)}*!` : `💸 Lost *${formatGold(bet)}*.`} (+${xpGain} XP)\nWallet: *${formatGold(player.wallet)}*`,
+        text: `*🎰 ${botState.config.bannerTitle} Slots*\n[ ${r1} | ${r2} | ${r3} ]\n\n${delta >= 0 ? `🎉 Won *+${formatGold(delta)}*!` : `💸 Lost *${formatGold(bet)}*.`}\nWallet: *${formatGold(player.wallet)}*`,
         handler: 'Gamble',
         buttons: [{ id: 'slots_again', label: `Spin 🪙 ${bet}`, command: `${p}slots ${bet}` }],
       };
@@ -3859,10 +3818,9 @@ async function executeBuiltInCommand(
       const delta = tie ? 0 : won ? bet : -bet;
       player.wallet += delta;
       const xpGain = won ? 20 : 8;
-      awardXp(player, xpGain);
       if (delta !== 0) addTransaction(player, 'Dice Roll', delta);
       return {
-        text: `*🎲 Dice Showdown*\nYou rolled: *${pRoll}* · ${botState.config.botName} rolled: *${bRoll}*\n${tie ? '🤝 Tie — wager returned.' : won ? `✅ Won *+${formatGold(bet)}*!` : `❌ Lost *${formatGold(bet)}*.`} (+${xpGain} XP)\nWallet: *${formatGold(player.wallet)}*`,
+        text: `*🎲 Dice Showdown*\nYou rolled: *${pRoll}* · ${botState.config.botName} rolled: *${bRoll}*\n${tie ? '🤝 Tie — wager returned.' : won ? `✅ Won *+${formatGold(bet)}*!` : `❌ Lost *${formatGold(bet)}*.`}\nWallet: *${formatGold(player.wallet)}*`,
         handler: 'Gamble',
       };
     }
@@ -3873,10 +3831,9 @@ async function executeBuiltInCommand(
       const delta = Math.round(bet * mult);
       player.wallet += delta;
       const xpGain = delta > 0 ? 20 : 8;
-      awardXp(player, xpGain);
       addTransaction(player, 'Lucky Wheel (.rr)', delta);
       return {
-        text: `*🎡 Lucky Wheel (.rr)*\nWager: *${formatGold(bet)}*\nOutcome: ${delta > 0 ? `🎉 Hit *${mult + 1}x* (*+${formatGold(delta)}*)!` : `❌ Bust (*-${formatGold(bet)}*).`} (+${xpGain} XP)\nWallet: *${formatGold(player.wallet)}*`,
+        text: `*🎡 Lucky Wheel (.rr)*\nWager: *${formatGold(bet)}*\nOutcome: ${delta > 0 ? `🎉 Hit *${mult + 1}x* (*+${formatGold(delta)}*)!` : `❌ Bust (*-${formatGold(bet)}*).`}\nWallet: *${formatGold(player.wallet)}*`,
         handler: 'Gamble',
       };
     }
@@ -3887,10 +3844,9 @@ async function executeBuiltInCommand(
     const delta = win ? bet * multiplier : -bet;
     player.wallet += delta;
     const xpGain = win ? 20 : 8;
-    awardXp(player, xpGain);
     addTransaction(player, `Gamble (${cmd})`, delta);
     return {
-      text: `*🎲 ${cmd.toUpperCase()} Result*\nWager: *${formatGold(bet)}*\nOutcome: ${win ? `✅ Won *+${formatGold(delta)}*!` : `❌ Lost *${formatGold(bet)}*.`} (+${xpGain} XP)\nWallet: *${formatGold(player.wallet)}*`,
+      text: `*🎲 ${cmd.toUpperCase()} Result*\nWager: *${formatGold(bet)}*\nOutcome: ${win ? `✅ Won *+${formatGold(delta)}*!` : `❌ Lost *${formatGold(bet)}*.`}\nWallet: *${formatGold(player.wallet)}*`,
       handler: 'Gamble',
     };
   }
@@ -3927,10 +3883,9 @@ async function executeBuiltInCommand(
       if (pSum === 21) {
         const payout = Math.round(bet * 2.5);
         player.wallet += payout;
-        awardXp(player, 30);
         addTransaction(player, 'Blackjack Natural 21', payout - bet);
         return {
-          text: `*🃏 Natural 21!*\nHand: [${pCards.join(', ')}]\nWon *+${formatGold(payout - bet)}*! (+30 XP)\nWallet: *${formatGold(player.wallet)}*`,
+          text: `*🃏 Natural 21!*\nHand: [${pCards.join(', ')}]\nWon *+${formatGold(payout - bet)}*!\nWallet: *${formatGold(player.wallet)}*`,
           handler: 'Blackjack',
         };
       }
@@ -3951,9 +3906,8 @@ async function executeBuiltInCommand(
       if (total > 21) {
         addTransaction(player, 'Blackjack Bust', -session.bet);
         delete botState.activeBlackjack[player.id];
-        awardXp(player, 10);
         return {
-          text: `*🃏 Bust! (${total})*\nHand: [${session.playerCards.join(', ')}]\nLost *${formatGold(session.bet)}*. (+10 XP)\nWallet: *${formatGold(player.wallet)}*`,
+          text: `*🃏 Bust! (${total})*\nHand: [${session.playerCards.join(', ')}]\nLost *${formatGold(session.bet)}*.\nWallet: *${formatGold(player.wallet)}*`,
           handler: 'Blackjack',
         };
       }
@@ -3983,9 +3937,8 @@ async function executeBuiltInCommand(
     }
     delete botState.activeBlackjack[player.id];
     const bjXp = won ? 25 : 10;
-    awardXp(player, bjXp);
     return {
-      text: `*🃏 Blackjack Showdown*\nYou: *${pTotal}* [${session.playerCards.join(', ')}]\n${botState.config.botName}: *${dTotal}* [${session.dealerCards.join(', ')}]\n\n${tie ? '🤝 Push (Tie — bet returned).' : won ? `🎉 You win *+${formatGold(session.bet)}*!` : `💸 ${botState.config.botName} wins *${formatGold(session.bet)}*.`} (+${bjXp} XP)\nWallet: *${formatGold(player.wallet)}*`,
+      text: `*🃏 Blackjack Showdown*\nYou: *${pTotal}* [${session.playerCards.join(', ')}]\n${botState.config.botName}: *${dTotal}* [${session.dealerCards.join(', ')}]\n\n${tie ? '🤝 Push (Tie — bet returned).' : won ? `🎉 You win *+${formatGold(session.bet)}*!` : `💸 ${botState.config.botName} wins *${formatGold(session.bet)}*.`}\nWallet: *${formatGold(player.wallet)}*`,
       handler: 'Blackjack',
     };
   }
@@ -4253,11 +4206,11 @@ async function executeBuiltInCommand(
       if (idx === q.answerIndex) {
         player.wallet += q.reward;
         player.orbs += 1;
-        awardXp(player, 55);
+        awardXp(player, 20);
         addTransaction(player, `Anime Quiz (${q.anime})`, q.reward);
         botState.eventScores[player.id] = (botState.eventScores[player.id] || 0) + 50;
         return {
-          text: `🎉 *Correct!* (${q.options[q.answerIndex]})\n*${player.name}* won *${formatGold(q.reward)}*, *1 Orb* & *+55 XP*!`,
+          text: `🎉 *Correct!* (${q.options[q.answerIndex]})\n*${player.name}* won *${formatGold(q.reward)}*, *1 Orb* & *+20 XP*!`,
           handler: 'Anime Quiz',
           buttons: [{ id: 'next_quiz', label: 'Next Question', command: `${p}aquiz` }],
         };
@@ -4400,6 +4353,7 @@ async function executeBuiltInCommand(
   // ── EVENTS & GUILDS ──
   if (cmd === 'enter' || cmd === 'estats' || cmd === 'elb') {
     if (cmd === 'enter') {
+      if(botState.eventScores[player.id])return {text:'You have already entered. Use '+p+'event for the weekly event.',handler:'Events',status:'error'};
       botState.eventScores[player.id] = (botState.eventScores[player.id] || 0) + 100;
       awardXp(player, 30);
       return {
@@ -4415,36 +4369,6 @@ async function executeBuiltInCommand(
       .map(([id, pts], i) => `${i + 1}. *${botState.players[id]?.name || id}* — ${pts} pts`)
       .join('\n');
     return { text: `*🎉 Walpurgis Event Leaderboard*\n${board}`, handler: 'Events' };
-  }
-
-  if (cmd === 'guilds') {
-    if (argStr.toLowerCase().startsWith('join ')) {
-      const query = argStr.slice(5).trim().toLowerCase();
-      const gName = ['Tempest Federation', 'Jujutsu High', 'Survey Corps'].find(guild => guild.toLowerCase() === query);
-      if (!gName) return { text: `Unknown guild. Use *${p}guilds* for the list.`, handler: 'Guilds', status: 'error' };
-      player.guild = gName;
-      return { text: `🏰 *${player.name}* joined guild *${gName}*!`, handler: 'Guilds' };
-    }
-    return {
-      text: `*🏰 ${botState.config.bannerTitle} Anime Guilds*\n• *Tempest Federation* (PvE & Card Collectors)\n• *Jujutsu High* (Arena Battles)\n• *Survey Corps* (Trivia & Exploration)\n\nYour Guild: *${player.guild || 'None'}*\nJoin with *${p}guilds join Tempest Federation*`,
-      handler: 'Guilds',
-    };
-  }
-
-  // ── POKÉMON ──
-  if (cmd === 'pmenu') {
-    if (argStr.toLowerCase() === 'catch') {
-      const pool = ['Umbreon (Lv.19)', 'Gardevoir (Lv.27)', 'Greninja (Lv.32)', 'Sylveon (Lv.21)', 'Charizard (Lv.36)'];
-      const caught = pool[Math.floor(Math.random() * pool.length)];
-      player.pokemon.push(caught);
-      awardXp(player, 40);
-      return { text: `⚡ *Gotcha!* Caught wild *${caught}*! (+40 XP)`, handler: 'Pokémon RPG' };
-    }
-    return {
-      text: `*🐉 Pokémon RPG Menu*\nParty (${player.pokemon.length}): ${player.pokemon.join(', ')}\n\nCommands:\n• *${p}pmenu catch* — Catch a wild Pokémon\n• *${p}pmenu* — View your party`,
-      handler: 'Pokémon RPG',
-      buttons: [{ id: 'pcatch', label: 'Catch Wild Pokémon', command: `${p}pmenu catch` }],
-    };
   }
 
   // ── INTERACTIONS & ANIME SFW ──
@@ -4819,43 +4743,43 @@ async function executeBuiltInCommand(
   };
 
   if (cmd === 'antilink') {
-    botState.groupSettings.antilink = toggleFlag(botState.groupSettings.antilink, argStr);
-    return { text: `🔗 Antilink is now *${botState.groupSettings.antilink ? 'ON' : 'OFF'}*.`, handler: 'Admin' };
+    groupSettingsFor(aiContext?.groupId).antilink = toggleFlag(groupSettingsFor(aiContext?.groupId).antilink, argStr);
+    return { text: `🔗 Antilink is now *${groupSettingsFor(aiContext?.groupId).antilink ? 'ON' : 'OFF'}*.`, handler: 'Admin' };
   }
   if (cmd === 'antism') {
-    botState.groupSettings.antism = toggleFlag(botState.groupSettings.antism, argStr);
-    return { text: `🛡️ Anti-spam is now *${botState.groupSettings.antism ? 'ON' : 'OFF'}*.`, handler: 'Admin' };
+    groupSettingsFor(aiContext?.groupId).antism = toggleFlag(groupSettingsFor(aiContext?.groupId).antism, argStr);
+    return { text: `🛡️ Anti-spam is now *${groupSettingsFor(aiContext?.groupId).antism ? 'ON' : 'OFF'}*.`, handler: 'Admin' };
   }
   if (cmd === 'antigs' || cmd === 'antigroupstatus') {
-    botState.groupSettings.antigs = toggleFlag(botState.groupSettings.antigs, argStr);
-    return { text: `📢 Anti-Group-Status is now *${botState.groupSettings.antigs ? 'ON' : 'OFF'}*.`, handler: 'Admin' };
+    groupSettingsFor(aiContext?.groupId).antigs = toggleFlag(groupSettingsFor(aiContext?.groupId).antigs, argStr);
+    return { text: `📢 Anti-Group-Status is now *${groupSettingsFor(aiContext?.groupId).antigs ? 'ON' : 'OFF'}*.`, handler: 'Admin' };
   }
   if (cmd === 'welcome') {
-    botState.groupSettings.welcomeEnabled = toggleFlag(botState.groupSettings.welcomeEnabled, argStr);
-    return { text: `👋 Welcome greeting is now *${botState.groupSettings.welcomeEnabled ? 'ON' : 'OFF'}*.`, handler: 'Admin' };
+    groupSettingsFor(aiContext?.groupId).welcomeEnabled = toggleFlag(groupSettingsFor(aiContext?.groupId).welcomeEnabled, argStr);
+    return { text: `👋 Welcome greeting is now *${groupSettingsFor(aiContext?.groupId).welcomeEnabled ? 'ON' : 'OFF'}*.`, handler: 'Admin' };
   }
   if (cmd === 'setwelcome' && argStr) {
-    botState.groupSettings.welcomeMessage = argStr;
+    groupSettingsFor(aiContext?.groupId).welcomeMessage = argStr;
     return { text: `✅ Welcome message updated:\n_${argStr}_`, handler: 'Admin' };
   }
   if (cmd === 'leave') {
-    botState.groupSettings.leaveEnabled = toggleFlag(botState.groupSettings.leaveEnabled, argStr);
-    return { text: `👋 Leave greeting is now *${botState.groupSettings.leaveEnabled ? 'ON' : 'OFF'}*.`, handler: 'Admin' };
+    groupSettingsFor(aiContext?.groupId).leaveEnabled = toggleFlag(groupSettingsFor(aiContext?.groupId).leaveEnabled, argStr);
+    return { text: `👋 Leave greeting is now *${groupSettingsFor(aiContext?.groupId).leaveEnabled ? 'ON' : 'OFF'}*.`, handler: 'Admin' };
   }
   if (cmd === 'setleave' && argStr) {
-    botState.groupSettings.leaveMessage = argStr;
+    groupSettingsFor(aiContext?.groupId).leaveMessage = argStr;
     return { text: `✅ Leave message updated:\n_${argStr}_`, handler: 'Admin' };
   }
   if (cmd === 'open' || cmd === 'unmute') {
-    botState.groupSettings.isOpen = true;
-    return { text: `🔓 Group *${botState.groupSettings.groupName}* is now *OPEN* for all members.`, handler: 'Admin' };
+    groupSettingsFor(aiContext?.groupId).isOpen = true;
+    return { text: `🔓 Group *${groupSettingsFor(aiContext?.groupId).groupName}* is now *OPEN* for all members.`, handler: 'Admin' };
   }
   if (cmd === 'close' || cmd === 'mute') {
-    botState.groupSettings.isOpen = false;
-    return { text: `🔒 Group *${botState.groupSettings.groupName}* is now *CLOSED* (Admins only).`, handler: 'Admin' };
+    groupSettingsFor(aiContext?.groupId).isOpen = false;
+    return { text: `🔒 Group *${groupSettingsFor(aiContext?.groupId).groupName}* is now *CLOSED* (Admins only).`, handler: 'Admin' };
   }
   if (cmd === 'gs' || cmd === 'groupstats') {
-    const gs = botState.groupSettings;
+    const gs = groupSettingsFor(aiContext?.groupId);
     return {
       text: [
         `*🛡️ Group Stats — ${gs.groupName}*`,
@@ -4901,10 +4825,10 @@ async function executeBuiltInCommand(
   }
   if (cmd === 'blacklist') {
     if (argStr) {
-      if (!botState.groupSettings.blacklist.includes(argStr)) botState.groupSettings.blacklist.push(argStr);
+      if (!groupSettingsFor(aiContext?.groupId).blacklist.includes(argStr)) groupSettingsFor(aiContext?.groupId).blacklist.push(argStr);
       return { text: `🚫 Added \`${argStr}\` to group blacklist.`, handler: 'Admin' };
     }
-    return { text: `*🚫 Blacklisted Terms*\n${botState.groupSettings.blacklist.join(', ')}`, handler: 'Admin' };
+    return { text: `*🚫 Blacklisted Terms*\n${groupSettingsFor(aiContext?.groupId).blacklist.join(', ')}`, handler: 'Admin' };
   }
   if (cmd === 'nsfw') {
     return {
@@ -4953,7 +4877,8 @@ async function executeBuiltInCommand(
       };
     }
     target.xp = Math.round(rawXp);
-    target.level = Math.max(1, Math.floor(Math.sqrt(target.xp / 25)));
+    target.xpVersion = 2;
+    target.level = levelForXp(target.xp);
     const cardBuf = await renderProfileCardBuffer(target).catch(() => null);
     const caption = buildProfileTextUi(target);
     return {
