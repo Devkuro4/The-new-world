@@ -22,6 +22,8 @@ services:
         value: ./bin/yt-dlp
       - key: DATA_DIR
         value: ./data
+      - key: VIDKRAKEN_API_KEY
+        sync: false
       - key: GROQ_API_KEY
         sync: false
       - key: SUPABASE_URL

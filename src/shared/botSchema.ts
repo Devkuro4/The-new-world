@@ -189,6 +189,8 @@ export interface BotReplyPayload {
   thumbnail?: CommandThumbnail;
   /** Media still downloading: the card is sent first, the file follows when ready (Baileys runner only). */
   pendingMedia?: Promise<{ path?: string; reason?: string }>;
+  /** Start a download only after its preview has been sent (Baileys only). */
+  startPendingMedia?: () => Promise<{ path?: string; reason?: string }>;
   pendingKind?: 'audio' | 'video';
   pendingLink?: string;
   /** Server-side temp video file (sent by the Baileys runner, then deleted). */
@@ -483,7 +485,7 @@ export const DEFAULT_COMMANDS: BotCommandDef[] = [
   { name: 'yt', category: 'Downloaders', description: "Download a YouTube video, or search by name. Add 'audio' for audio only", usage: '.yt <url|query> [audio]', role: 'everyone', enabled: false },
   { name: 'x', category: 'Downloaders', description: 'Download an X/Twitter video', usage: '.x <url>', role: 'everyone', enabled: false },
   { name: 'fb', category: 'Downloaders', description: 'Download a Facebook video', usage: '.fb <url>', role: 'everyone', enabled: false },
-  { name: 'play', category: 'Downloaders', description: 'Find and play a song from YouTube', usage: '.play <song title>', role: 'everyone', enabled: true },
+  { name: 'play', category: 'Downloaders', description: 'Find and play a song from YouTube', usage: '.play <song title or YouTube URL>', role: 'everyone', enabled: true },
   { name: 'reddit', category: 'Downloaders', description: 'Fetch top SFW post metadata from an anime subreddit', usage: '.reddit <subreddit>', role: 'everyone', enabled: false },
 
   // Search

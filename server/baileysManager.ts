@@ -1,3 +1,6 @@
+import { PLAY_LIMIT } from './vidKraken.ts';
+import { broadcastHiddenAnnouncement, hiddenAnnouncementText } from './hiddenAnnouncement.ts';
+const activePlayUsers = new Set<string>();
 import { applyTextUi } from './textUi.ts';
 import { groupOf } from './community.ts';
 import { isPartyKind } from './partyGames.ts';
@@ -400,9 +403,11 @@ async function sendMediaFile(
   remoteJid: string,
   quoted: WAMessage | undefined,
   kind: 'audio' | 'video',
-  filePath: string
+  filePath: string,
+  strictPlay = false
 ): Promise<void> {
   try {
+    if (strictPlay && fs.statSync(filePath).size > PLAY_LIMIT) throw new Error('Audio exceeds 10 MB.');
     const buffer = fs.readFileSync(filePath);
     const sent = await sock.sendMessage(
       remoteJid,
@@ -413,7 +418,7 @@ async function sendMediaFile(
     );
     trackSentId(sent?.key?.id);
   } catch {
-    // The card / link was already sent.
+    if (strictPlay) { const sent = await sock.sendMessage(remoteJid, {text:'⚠️ Audio could not be sent. Try a shorter song.'}, {quoted}); trackSentId(sent?.key?.id); }
   } finally {
     fs.rmSync(filePath, { force: true });
   }
@@ -482,7 +487,7 @@ export async function sendBotReply(
     }
   }
   let finalText = reply.text;
-  if (reply.buttons && reply.buttons.length > 0 && !finalText.includes('▎↳')) {
+  if (reply.handler !== 'Menu' && reply.buttons && reply.buttons.length > 0 && !finalText.includes('▎↳')) {
     const quickLines = reply.buttons.map((b) => `${b.command} (${b.label})`).join(' · ');
     finalText = `${finalText}\n\n─────────────\n\n${quickLines}`;
   }
@@ -491,7 +496,7 @@ export async function sendBotReply(
 
   // Fast path: a text message with the thumbnail embedded in it. Nothing is uploaded to WhatsApp's
   // media servers, so it arrives faster but looks like a link preview. Off by default: set PLAY_THUMB=card to enable it.
-  if (reply.imageUrl && reply.cardLink && process.env.PLAY_THUMB?.trim().toLowerCase() === 'card') {
+  if (reply.handler !== 'Vid Kraken' && reply.imageUrl && reply.cardLink && process.env.PLAY_THUMB?.trim().toLowerCase() === 'card') {
     try {
       const res = await fetch(reply.imageUrl, { signal: AbortSignal.timeout(4_000) });
       if (res.ok) {
@@ -541,14 +546,17 @@ export async function sendBotReply(
         }
       }
       if (imgPayload) {
-        const captionText =
+        // A native WhatsApp menu image carries the entire caption, not a 1024-character preview.
+        // Other image commands retain their existing caption cap.
+        const captionText = reply.handler === 'Menu' ? finalText :
           reply.hideText && finalText.length <= 1024
             ? finalText
             : reply.imageCaption || botState.config.botName;
+        const caption = reply.handler === 'Menu' ? captionText : captionText.slice(0, 1024);
         const imagePayload =
           mentions && mentions.length > 0
-            ? { image: imgPayload, caption: captionText.slice(0, 1024), mentions }
-            : { image: imgPayload, caption: captionText.slice(0, 1024) };
+            ? { image: imgPayload, caption, mentions }
+            : { image: imgPayload, caption };
         const imageMessage = await sock.sendMessage(
           remoteJid,
           imagePayload,
@@ -617,11 +625,11 @@ export async function sendBotReply(
     }
   }
 
-  if (reply.pendingMedia) {
-    const result = await reply.pendingMedia;
+  if (reply.startPendingMedia || reply.pendingMedia) {
+    const result = await (reply.startPendingMedia ? reply.startPendingMedia() : reply.pendingMedia!);
     const kind = reply.pendingKind || 'audio';
     if (result.path) {
-      await sendMediaFile(sock, remoteJid, quoted, kind, result.path);
+      await sendMediaFile(sock, remoteJid, quoted, kind, result.path, reply.handler === 'Vid Kraken');
     } else {
       const failure = await sock.sendMessage(
         remoteJid,
@@ -722,6 +730,7 @@ export async function sendBotReply(
 interface GroupCommandEffect {
   mentions?: string[];
   tagList?: string;
+  hiddenAnnouncement?: string;
   error?: string;
 }
 
@@ -758,13 +767,28 @@ async function handleBaileysGroupCommandSideEffects(
       groupMetadataCache.set(remoteJid, { meta: fresh, fetchedAt: Date.now() });
       members = fresh.participants;
     } catch {
-      // fall back to cached participants
+      if (cmd === 'hidetag') return { error: 'Could not refresh the group member list. Try again shortly.' };
+      // fall back to cached participants for ordinary tagall
     }
     const botNums = jidNumbers(sock.user?.id, sock.user?.lid);
     for (const member of members) rememberIdentity(identityJids(member.id, undefined, [member]));
     const targets = members.filter((participant) => !sharesNumber(participantNumbers(participant), botNums));
     if (targets.length === 0) {
       return { error: 'Could not read the group member list. Try again in a few seconds.' };
+    }
+    if (cmd === 'hidetag') {
+      const note = text.slice(prefix.length).trimStart().slice(rawCmd.length).trim();
+      if (!note) return { error: `Usage: ${prefix}hidetag <message>` };
+      if (hiddenAnnouncementText(note).length > 4096) return { error: 'Announcement is too long. Please shorten it.' };
+      if (senderRole === 'admin') {
+        const senderNums = jidNumbers(msg.key.participant, msg.key.participantAlt);
+        const sender = members.find(member => sharesNumber(participantNumbers(member), senderNums));
+        if (sender?.admin !== 'admin' && sender?.admin !== 'superadmin') return { error: 'Only authorized group staff can send hidden announcements.' };
+      }
+      const botMember = members.find(member => sharesNumber(participantNumbers(member), botNums));
+      if (!msg.key.fromMe && botMember?.admin !== 'admin' && botMember?.admin !== 'superadmin') return { error: 'Pieck must be a group admin to delete your command before announcing.' };
+      if (!msg.key.id) return { error: 'Could not identify the command message.' };
+      return { hiddenAnnouncement: note, mentions: targets.map(member => member.id) };
     }
     // The visible @number must match the user part of each mentioned JID for WhatsApp to tag it.
     const tags = targets.map((participant) => `@${normalizeJidToNumber(participant.id)}`);
@@ -954,6 +978,7 @@ async function startSocket(): Promise<WASocket> {
     const prefix = botState.config.prefix || '.';
 
     await Promise.all(upsert.messages.map(async msg => {
+      let playKeys: string[] = [];
       try {
         if (!msg.message) return;
         if (msg.key.id && sentMessageIds.has(msg.key.id)) return;
@@ -1098,8 +1123,25 @@ async function startSocket(): Promise<WASocket> {
         };
         const kind = gameCommand === 'mafia' ? 'Mafia' : isPartyKind(gameCommand) ? 'Party Games' : 'Hot Potato';
         const beforeClock = rapidGame && isGroup ? gameClock(remoteJid, kind) : undefined;
+        if (gameCommand === 'play') {
+          const keys = [...new Set([senderId, ...senderIds])];
+          if (keys.some(id => activePlayUsers.has(id))) { await sendBotReply(sock, remoteJid, msg, {text:'⏳ You already have an active music request.',handler:'Vid Kraken',status:'error'}); return; }
+          playKeys = keys; keys.forEach(id=>activePlayUsers.add(id));
+        }
         const reply = await handleIncomingMessage(incoming);
 
+        if (effect.hiddenAnnouncement && reply.status !== 'error' && reply.status !== 'blocked') {
+          try {
+            await broadcastHiddenAnnouncement(effect.hiddenAnnouncement, effect.mentions || [],
+              async () => { await sock.sendMessage(remoteJid, { delete: msg.key }); },
+              async content => { const sent = await sock.sendMessage(remoteJid, content); trackSentId(sent?.key?.id); });
+          } catch (error) {
+            console.warn('[Hidetag] Announcement failed:', error);
+            const sent = await sock.sendMessage(remoteJid, { text: '⚠️ Could not complete the hidden announcement. Check Pieck’s admin permissions and try again.' });
+            trackSentId(sent?.key?.id);
+          }
+          return;
+        }
         let outgoing = reply;
         if(isGroup && cmdToken && findCommand(cmdToken)?.name==='warn' && reply.handler==='Community' && reply.status!=='error' && reply.status!=='blocked'){
           const target=targetAccountIds?.find(id=>Object.hasOwn(botState.players,id))??targetAccountIds?.[0];
@@ -1130,7 +1172,7 @@ async function startSocket(): Promise<WASocket> {
       } catch (err) {
         lastError = err instanceof Error ? err.message : 'Message handler error';
         console.error('[Baileys] incoming message error:', err);
-      }
+      } finally { playKeys.forEach(id=>activePlayUsers.delete(id)); }
     }));
   });
 

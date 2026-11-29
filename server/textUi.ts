@@ -101,60 +101,24 @@ export function buildMenuUi(opts: {
   activeNotice?: { title: string; message: string };
   example: string;
 }): { caption: string; body: string } {
-  const header = [
-    `*「 🎮 ${opts.title.toUpperCase()} 」*`,
-    `${opts.botName} · prefix ${opts.prefix}`,
-    '',
-  ];
-
-  const caption = [
-    ...header,
-    ...renderMenuBox('*MENU*', [`try ${opts.prefix}${opts.example}`]),
-  ].join('\n');
-
+  const header = [`*「 ✦ ${opts.botName.toUpperCase()} MENU ✦ 」*`, opts.title];
+  const groups = opts.activeCategory
+    ? opts.groups.filter(g => g.category.toLowerCase() === opts.activeCategory?.toLowerCase())
+    : opts.groups;
+  const lines = [...header];
   if (opts.activeNotice) {
-    return {
-      caption,
-      body: [
-        ...header,
-        ...renderMenuBox(`*${opts.activeNotice.title.toUpperCase()}*`, [opts.activeNotice.message]),
-      ].join('\n'),
-    };
+    lines.push('', '─────────────', '', `*${opts.activeNotice.title.toUpperCase()}*`, opts.activeNotice.message);
+  } else {
+    for (const group of groups) {
+      if (!group.commands.length && !group.underDevelopment) continue;
+      const heading = `${CATEGORY_ICONS[group.category] || '•'} ${group.category.toUpperCase()}`;
+      lines.push('', '─────────────', '', `*${heading}*`, '', ...group.commands.map(cmd => `${opts.prefix}${cmd}`));
+      if (!group.commands.length) lines.push('Under development');
+    }
   }
-
-  if (opts.activeCategory) {
-    const group = opts.groups.find(
-      (g) => g.category.toLowerCase() === opts.activeCategory?.toLowerCase()
-    );
-    const titleLabel =
-      group?.category === 'Downloaders'
-        ? 'DOWNLOADER'
-        : (group?.category || opts.activeCategory).toUpperCase();
-    const entries =
-      !group || group.underDevelopment || group.commands.length === 0
-        ? ['Under development']
-        : group.commands.map((cmd) => `${opts.prefix}${cmd}`);
-
-    return {
-      caption,
-      body: [
-        ...header,
-        ...renderMenuBox(`*${titleLabel}*`, entries),
-      ].join('\n'),
-    };
-  }
-
-  const bodyLines = [...header, '*「 MENU 」*'];
-  for (const group of opts.groups) {
-    if (!group.underDevelopment && group.commands.length === 0) continue;
-    const heading = `${CATEGORY_ICONS[group.category] || '•'} ${group.category.toUpperCase()}`;
-    const entries = group.underDevelopment
-      ? ['Under development']
-      : group.commands.map(cmd => `${opts.prefix}${cmd}`);
-    bodyLines.push('', ...renderMenuBox(heading, entries));
-  }
-
-  return { caption, body: bodyLines.join('\n') };
+  lines.push('', '─────────────');
+  const body = lines.join('\n');
+  return { caption: body, body };
 }
 
 // ───────────── Automatic reply styling (Design E) ─────────────

@@ -50,6 +50,31 @@ try {
   const log = [];
   const sock = { async sendMessage(to, content) {log.push({to,content}); return {key:{id:String(log.length)}};}, async groupSettingUpdate(to,mode) {log.push({to,mode});} };
   const send = (reply) => sendBotReply(sock,group,undefined,reply);
+  // The complete vertical menu is sent as one image caption, not preview + text.
+  const menu = await cmd('.menu');
+  assert.equal(menu.handler, 'Menu');
+  assert.equal(menu.imageCaption, menu.text);
+  assert.equal(menu.hideText, true);
+  assert.ok(menu.text.length > 1024);
+  assert.match(menu.text, /\.hotpotato\n/);
+  assert.match(menu.text, /\n\.play(?:\n|$)/);
+  for (const c of botState.commands.filter(c=>c.enabled)) assert.ok(menu.text.split('\n').includes('.'+c.name), 'Missing command: '+c.name);
+  await send(menu);
+  assert.equal(log.length, 1);
+  assert.ok(Buffer.isBuffer(log[0].content.image));
+  assert.equal(log[0].content.caption, menu.text);
+  log.length=0;
+  await sendBotReply({async sendMessage(to,content){if(content.image)throw Error('mock media failure');log.push({to,content});return {key:{id:'fallback'}};}},group,undefined,menu);
+  assert.equal(log.length,1);
+  assert.equal(log[0].content.text,menu.text);
+  log.length=0;
+  // Actual reply transport must finish preview before starting the provider job.
+  const playbackOrder = [];
+  const musicFile = join(scratch, 'music.m4a');
+  writeFileSync(musicFile, 'mock audio');
+  const musicSock = { async sendMessage(to, content) { playbackOrder.push(content.image ? 'thumbnail' : content.audio ? 'audio' : 'text'); return {key:{id:'music-'+playbackOrder.length}}; } };
+  await sendBotReply(musicSock, group, undefined, {text:'Now playing', imageBuffer:Buffer.from('mock image'), imageCaption:'Now playing', hideText:true, handler:'Vid Kraken', pendingKind:'audio', startPendingMedia:async()=>{playbackOrder.push('start download');return {path:musicFile};}});
+  assert.deepEqual(playbackOrder, ['thumbnail','start download','audio']);
   const long = '221734560989999@lid';
   assert.deepEqual(normalizeMentions('@221734560989999', [long]), {text:'@member-9999',mentions:[long]});
   rememberIdentity(identityJids(long, '2348012345678@s.whatsapp.net'));

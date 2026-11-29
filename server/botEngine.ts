@@ -1,3 +1,4 @@
+import { getVidKrakenAudio, videoInfo, youtubeId, canonicalYoutube, vidKrakenConfigured } from './vidKraken.ts';
 import { cosmeticCommand } from './cosmetics.ts';
 import { settleWars, newCommunity, communityCommand, COMMUNITY_COMMANDS, extra, groupOf, settingsFor, observe, observeJoin, passive, progress, panel, tag as communityTag, type Community, type Member } from './community.ts';
 import { levelForXp, migrateXp } from './progression.ts';
@@ -930,7 +931,6 @@ const MAX_PLAY_SECONDS = Number(process.env.PLAY_MAX_SECONDS) || 900; // 15 min 
 const MAX_PLAY_BYTES = 40 * 1024 * 1024;
 const PLAY_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const PLAY_CACHE_MAX_BYTES = 250 * 1024 * 1024;
-const playDownloads = new Map<string, Promise<DownloadResult>>();
 
 function playCacheDir(): string {
   return path.join(process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : os.tmpdir(), 'play-cache');
@@ -954,54 +954,6 @@ function prunePlayCache(): void {
     fs.rmSync(entry.full, { force: true });
     total -= entry.stat.size;
   }
-}
-
-function cachedAudioCopy(url: string): string | null {
-  const dir = playCacheDir();
-  if (!fs.existsSync(dir)) return null;
-  const key = crypto.createHash('sha256').update(url).digest('hex');
-  const cached = fs.readdirSync(dir).find(name => name.startsWith(`${key}.`));
-  if (!cached) return null;
-  const source = path.join(dir, cached);
-  const stat = fs.statSync(source);
-  if (Date.now() - stat.mtimeMs > PLAY_CACHE_TTL_MS || stat.size <= 0 || stat.size > MAX_PLAY_BYTES) {
-    fs.rmSync(source, { force: true });
-    return null;
-  }
-  const delivery = path.join(os.tmpdir(), `play-${Date.now()}-${Math.random().toString(36).slice(2)}${path.extname(cached)}`);
-  fs.copyFileSync(source, delivery);
-  fs.utimesSync(source, new Date(), new Date());
-  return delivery;
-}
-
-async function getPlayableAudio(url: string, options?: { bin?: string; soundCloud?: boolean }): Promise<DownloadResult> {
-  const cached = cachedAudioCopy(url);
-  if (cached) return { path: cached };
-  const existing = playDownloads.get(url);
-  if (existing) {
-    await existing;
-    const shared = cachedAudioCopy(url);
-    return shared ? { path: shared } : { reason: 'The shared audio download did not complete.' };
-  }
-  const task = (async (): Promise<DownloadResult> => {
-    const result = options?.soundCloud && options.bin
-      ? await runYtDlpOnce(options.bin, url, 'audio', ['--ignore-config'], false, 60_000, false)
-      : await downloadWithYtDlpDetailed(url, 'audio');
-    if (!result.path) return result;
-    try {
-      const dir = playCacheDir();
-      fs.mkdirSync(dir, { recursive: true });
-      const key = crypto.createHash('sha256').update(url).digest('hex');
-      const target = path.join(dir, `${key}${path.extname(result.path) || '.m4a'}`);
-      fs.copyFileSync(result.path, target);
-      prunePlayCache();
-    } catch (err) {
-      console.warn(`[play-cache] could not cache audio: ${err instanceof Error ? err.message : err}`);
-    }
-    return result;
-  })();
-  playDownloads.set(url, task);
-  try { return await task; } finally { playDownloads.delete(url); }
 }
 
 /** Finds yt-dlp, or downloads the standalone Linux binary on first use (no build-step setup needed). */
@@ -1428,7 +1380,7 @@ function buildMenu(categoryFilter?: string): { caption: string; body: string } {
     botName: c.botName,
     prefix: c.prefix,
     groups: COMMAND_CATEGORIES.map((category) => {
-      const underDevelopment = category === 'Downloaders';
+      const underDevelopment = category === 'Downloaders' && !visible.some(command => command.category === category);
       return {
         category,
         underDevelopment,
@@ -1576,7 +1528,7 @@ export function handleIncomingMessage(params: IncomingParams): Promise<BotReplyP
   const input = params.text.trim();
   const prefix = botState.config.prefix || '.';
   const command = input.startsWith(prefix) ? findCommand(input.slice(prefix.length).trim().split(/\s+/)[0]) : undefined;
-  if (command && (['hotpotato', 'mafia'].includes(command.name) || isPartyKind(command.name))) return run();
+  if (command && (['hotpotato', 'mafia', 'play'].includes(command.name) || isPartyKind(command.name))) return run();
   return serialize(params, params.senderId + (input.startsWith(prefix) ? ':commands' : ''), run);
 }
 function clearAfk(player?: PlayerProfile): string | undefined {
@@ -2112,18 +2064,12 @@ async function executeBuiltInCommand(
   // ── GENERAL ──
   if (cmd === 'menu' || cmd === 'help') {
     const menu = buildMenu(argStr);
-    const singleMessage = menu.body.length <= 1000;
     return {
       text: menu.body,
       imageUrl: MENU_IMAGE_URL,
-      imageCaption: singleMessage ? menu.body : menu.caption,
-      hideText: singleMessage,
+      imageCaption: menu.body,
+      hideText: true,
       handler: 'Menu',
-      buttons: [
-        { id: 'balance', label: 'Balance', command: `${p}bal` },
-        { id: 'fish', label: 'Fish', command: `${p}fish` },
-        { id: 'anime', label: 'Anime', command: `${p}anime Frieren` },
-      ],
     };
   }
   if (cmd === 'rules') {
@@ -4497,57 +4443,26 @@ async function executeBuiltInCommand(
   }
 
   if (cmd === 'play') {
-    if (!argStr) {
-      return { text: `Usage: *${p}play <song title>*\nExample: *${p}play Gurenge LiSA*`, handler: 'Music Search', status: 'error' };
-    }
+    if (!argStr) return { text: `Usage: *${p}play <song title or YouTube URL>*`, handler: 'Vid Kraken', status: 'error' };
     try {
-      let video: YtResult | null = null;
-      try {
-        video = await searchYouTube(argStr);
-      } catch {
-        video = null;
-      }
-
-      if (!video) {
-        // YouTube unreachable or no result: fall back to an iTunes preview so the command still works.
-        const track = await searchSong(argStr).catch(() => null);
-        if (!track) {
-          return { text: `🎵 No YouTube results for *${argStr}*. Try adding the artist name.`, handler: 'YouTube Search', status: 'error' };
-        }
-        return {
-          text: `*🎵 ${track.title}*\nArtist: *${track.artist}*\nAlbum: ${track.album} · ${track.year}\n\n_YouTube had no playable result. This is a 30-second preview._${track.link ? `\n🔗 ${track.link}` : ''}`,
-          imageUrl: track.artwork,
-          imageCaption: `🎵 ${track.title} — ${track.artist}`,
-          audioUrl: track.previewUrl,
-          handler: 'iTunes Fallback',
-        };
-      }
-
-      // Start the download straight away, but send the thumbnail + name first (see sendBotReply).
-      let pending: Promise<DownloadResult> | undefined;
-      let note = '';
-      if (source !== 'baileys') {
-        note = `\n\n_Audio is only sent in the WhatsApp runner. Open the link to listen._`;
-      } else if (video.seconds > MAX_PLAY_SECONDS) {
-        note = `\n\n⏱️ Too long to send as audio (limit ${Math.round(MAX_PLAY_SECONDS / 60)} min). Open the link to listen.`;
-      } else {
-        pending = getPlayableAudio(video.url);
-      }
-
-      return {
-        text: pending ? `🎵 ${video.title} · YouTube` : `🎵 *${video.title}* · YouTube\n🔗 ${video.url}${note}`,
-        imageUrl: video.thumbnail,
-        imageCaption: `🎵 ${video.title} · YouTube`,
-        cardLink: video.url,
-        pendingMedia: pending,
-        pendingKind: 'audio',
-        pendingLink: video.url,
-        hideText: Boolean(pending),
-        handler: 'YouTube Search',
-      };
-    } catch {
-      return { text: `🎵 Music search is unavailable right now. Please try again in a moment.`, handler: 'YouTube Search', status: 'error' };
-    }
+      const direct = youtubeId(argStr);
+      if (!direct && /^https?:\/\//i.test(argStr)) return {text:'Please provide a valid YouTube video URL.',handler:'Vid Kraken',status:'error'};
+      if (source === 'baileys' && !vidKrakenConfigured()) return {text:'Music downloads are not configured. Ask the bot owner.',handler:'Vid Kraken',status:'error'};
+      let video: YtResult | null;
+      if (direct) {
+        const url=canonicalYoutube(direct);
+        const meta=await videoInfo(url);
+        video={title:meta.title,channel:'YouTube',seconds:meta.duration,duration:`${Math.floor(meta.duration/60)}:${String(Math.floor(meta.duration%60)).padStart(2,'0')}`,views:'—',ago:'—',url};
+      } else video=await searchYouTube(argStr);
+      const id=video && youtubeId(video.url);
+      if (!video || !id) return {text:'No YouTube results. Try adding the artist name.',handler:'Vid Kraken',status:'error'};
+      const url=canonicalYoutube(id);
+      const jid=aiContext?.reactionSenderJid;
+      const requester=jid?`@${jid.split('@')[0].split(':')[0]}`:player.name;
+      const eligible=source==='baileys' && video.seconds>0 && video.seconds<=MAX_PLAY_SECONDS;
+      const caption=panel('🎵 NOW PLAYING',[video.title,`🎤 Channel: ${video.channel}`,`⏱️ Duration: ${video.duration}`,`🎧 Format: AAC / M4A`,`👤 Requested by: ${requester}`],eligible?'⏳ Preparing your audio...':source!=='baileys'?`Listen: ${url}`:'Audio duration exceeds the allowed limit or is unknown.');
+      return {text:caption,imageCaption:caption,imageUrl:`https://i.ytimg.com/vi/${id}/mqdefault.jpg`,mentions:jid?[jid]:undefined,cardLink:url,hideText:true,startPendingMedia:eligible?()=>getVidKrakenAudio(url):undefined,pendingKind:'audio',pendingLink:url,handler:'Vid Kraken'};
+    } catch(e) {return {text:e instanceof Error?e.message:'Music search is unavailable.',handler:'Vid Kraken',status:'error'};}
   }
 
   if (cmd in DOWNLOADER_HOSTS) {

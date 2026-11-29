@@ -352,55 +352,30 @@ try {
   assert.equal((await command('.chess nonsense')).status,'error');
   assert.equal(profile().xp,chessXp);
 
-  const youtubeSource = 'https://www.youtube.com/watch?v=audit123';
-  const playCache = join(scratch, 'play-cache');
-  rmSync(playCache,{recursive:true,force:true});
-  const ytFixture = {
-    contents: { twoColumnSearchResultsRenderer: { primaryContents: { sectionListRenderer: {
-      contents: [{ itemSectionRenderer: { contents: [{ videoRenderer: {
-        videoId: 'audit123', title: { runs: [{ text: 'Audit Song' }] }, lengthText: { simpleText: '2:30' },
-      } }] } }],
-    } } } },
-  };
+  const youtubeSource = 'https://www.youtube.com/watch?v=audit123456';
+  const playCache = join(scratch, 'vidkraken-cache');
   const originalFetch = globalThis.fetch;
-  let youtubeRequests = 0;
-  let youtubeDownloads = 0;
-  globalThis.fetch = async (url) => {
-    if (!String(url).startsWith('https://www.youtube.com/youtubei/')) throw Error('Unexpected playback fixture request');
-    youtubeRequests++;
-    return new Response(JSON.stringify(ytFixture));
-  };
-  globalThis.auditExecFile = (_bin, args, _options, callback) => {
-    if (args.includes('--version')) return callback(null,'fixture','');
-    if (args.at(-1) === youtubeSource) {
-      youtubeDownloads++;
-      const output = args[args.indexOf('-o')+1].replace('%(ext)s','m4a');
-      writeFileSync(output,'fixture audio');
-    }
-    callback(null,'','');
+  const oldKey=process.env.VIDKRAKEN_API_KEY;
+  process.env.VIDKRAKEN_API_KEY='fixture-key';
+  let youtubeRequests=0, youtubeDownloads=0;
+  const ytFixture={contents:{twoColumnSearchResultsRenderer:{primaryContents:{sectionListRenderer:{contents:[{itemSectionRenderer:{contents:[{videoRenderer:{videoId:'audit123456',title:{runs:[{text:'Audit Song'}]},lengthText:{simpleText:'2:30'}}}]}}]}}}}};
+  globalThis.fetch=async (url, options)=>{
+    if(String(url).startsWith('https://www.youtube.com/youtubei/')){youtubeRequests++;return Response.json(ytFixture);}
+    if(String(url)==='https://vidkraken.com/api/v2/download'){youtubeDownloads++;assert.equal(JSON.parse(options.body).format,'audio-aac');return Response.json({jobId:'audit'});}
+    if(String(url)==='https://vidkraken.com/api/v2/download/audit')return Response.json({status:'COMPLETED',actualFormat:'audio-aac',fileSize:13,downloadUrl:'https://cdn.example.test/audio'});
+    if(String(url)==='https://cdn.example.test/audio')return new Response('fixture audio',{headers:{'content-type':'audio/mp4'}});
+    throw Error('Unexpected playback fixture request');
   };
   try {
-    const match = await command('.play audit song Beyonce');
-    assert.equal(match.handler,'YouTube Search');
-    assert.equal(match.cardLink,youtubeSource);
-    assert.equal(youtubeRequests,1);
-    const audio = await match.pendingMedia;
-    assert.ok(audio.path);
-    rmSync(audio.path);
-    const cached = await command('.play audit song Beyonce');
-    assert.equal(cached.cardLink,youtubeSource);
-    const cachedAudio = await cached.pendingMedia;
-    assert.ok(cachedAudio.path);
-    rmSync(cachedAudio.path);
-    assert.equal(youtubeDownloads,1);
-    assert.equal((await command('.play audit song',{source:'simulator'})).handler,'YouTube Search');
-    assert.equal((await command('.play audit song',{source:'simulator'})).cardLink,youtubeSource);
-    assert.equal(youtubeRequests,4);
-  } finally {
-    rmSync(playCache,{recursive:true,force:true});
-    globalThis.fetch = originalFetch;
-    delete globalThis.auditExecFile;
-  }
+    const xp=profile().xp;
+    const match=await command('.play audit song');
+    assert.equal(match.handler,'Vid Kraken');assert.equal(match.cardLink,youtubeSource);assert.match(match.imageUrl,/audit123456/);
+    assert.equal(youtubeDownloads,0);
+    const audio=await match.startPendingMedia();assert.ok(audio.path);rmSync(audio.path);
+    const cached=await command('.play audit song');const cachedAudio=await cached.startPendingMedia();assert.ok(cachedAudio.path);rmSync(cachedAudio.path);
+    assert.equal(youtubeDownloads,1);assert.equal(youtubeRequests,2);assert.equal(profile().xp,xp);
+    assert.equal((await command('.play audit song',{source:'simulator'})).handler,'Vid Kraken');
+  }finally{rmSync(playCache,{recursive:true,force:true});globalThis.fetch=originalFetch;if(oldKey===undefined)delete process.env.VIDKRAKEN_API_KEY;else process.env.VIDKRAKEN_API_KEY=oldKey;}
 
   assert.match((await command('.ss Jujutsu Kaisen',{source:'simulator'})).text,/Gojo Satoru/);
   const catalogSearch = await command('.ci Gojo Satoru C',{source:'simulator'});
