@@ -193,7 +193,9 @@ export interface BotReplyPayload {
   /** Private game notices such as Mafia role assignments. */
   privateMessages?: Array<{ jid: string; text: string; mentions?: string[] }>;
   /** Messages emitted into a game group after a private action resolves. */
-  groupMessages?: Array<{ jid: string; text: string; mentions?: string[] }>;
+  groupMessages?: Array<{ jid: string; text: string; mentions?: string[]; groupMode?: 'announcement' | 'not_announcement' }>;
+  /** Toggle whether only admins or every member may speak after this reply is sent. */
+  groupMode?: 'announcement' | 'not_announcement';
   followUp?: BotReplyPayload;
   handler: string;
   status?: 'ok' | 'blocked' | 'error';
