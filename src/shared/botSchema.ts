@@ -191,7 +191,7 @@ export interface BotReplyPayload {
   videoPath?: string;
   buttons?: WhatsAppSimButton[];
   /** Private game notices such as Mafia role assignments. */
-  privateMessages?: Array<{ jid: string; text: string }>;
+  privateMessages?: Array<{ jid: string; text: string; mentions?: string[] }>;
   /** Messages emitted into a game group after a private action resolves. */
   groupMessages?: Array<{ jid: string; text: string; mentions?: string[] }>;
   followUp?: BotReplyPayload;
