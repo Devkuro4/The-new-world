@@ -70,12 +70,14 @@ function drawContained(ctx,image,x,y,w,h){
   ctx.restore();
 }
 function drawDeckCard(ctx,card,image,x,y,w,h,{compact=false}={}){
-  const color=deckRarity[card.rarity]||deckPalette.gold,footer=compact?76:116,artH=h-footer;
-  ctx.save();ctx.shadowColor='rgba(70,40,20,.28)';ctx.shadowBlur=10;ctx.shadowOffsetY=5;rounded(ctx,x,y,w,h,16);ctx.fillStyle='#fff0d0';ctx.fill();ctx.shadowColor='transparent';ctx.lineWidth=6;ctx.strokeStyle=color;ctx.stroke();
-  drawContained(ctx,image,x+8,y+8,w-16,artH-12);
-  rounded(ctx,x+10,y+10,compact?50:58,compact?38:46,9);ctx.fillStyle=deckPalette.brown;ctx.fill();ctx.lineWidth=2;ctx.strokeStyle=deckPalette.gold2;ctx.stroke();drawCentered(ctx,String(card.index).padStart(2,'0'),x+(compact?35:39),y+(compact?29:34),compact?42:48,compact?21:25,'#fff8e8');
-  const nameY=y+artH+(compact?18:24);drawCentered(ctx,card.name,x+w/2,nameY,w-28,compact?23:31,deckPalette.brown);
-  const tier=`${card.rarity}  ·  LV. ${card.level}`;drawCentered(ctx,tier,x+w/2,y+h-(compact?20:32),w-24,compact?17:22,color);
+  const color=deckRarity[card.rarity]||deckPalette.gold,footer=Math.max(compact?68:92,Math.min(compact?92:116,h*.25)),artH=h-footer;
+  ctx.save();ctx.shadowColor='rgba(70,40,20,.24)';ctx.shadowBlur=10;ctx.shadowOffsetY=5;
+  drawContained(ctx,image,x,y,w,artH);
+  ctx.shadowColor='transparent';ctx.fillStyle='rgba(255,245,223,.96)';ctx.fillRect(x,y+artH,w,footer);
+  const badgeW=Math.min(58,w*.22),badgeH=Math.min(44,h*.14);
+  rounded(ctx,x+8,y+8,badgeW,badgeH,9);ctx.fillStyle=deckPalette.brown;ctx.fill();drawCentered(ctx,String(card.index).padStart(2,'0'),x+8+badgeW/2,y+8+badgeH/2,Math.min(50,w*.19),Math.max(16,Math.min(24,w*.08)),'#fff8e8');
+  const nameSize=Math.max(18,Math.min(compact?27:31,w*.09));drawCentered(ctx,card.name,x+w/2,y+artH+footer*.34,w-18,nameSize,deckPalette.brown);
+  const tier=`${card.rarity}  ·  LV. ${card.level}`;drawCentered(ctx,tier,x+w/2,y+artH+footer*.75,w-18,Math.max(14,Math.min(compact?20:22,w*.065)),color);
   ctx.restore();
 }
 function drawEmptySlot(ctx,index,x,y,w,h){ctx.save();ctx.setLineDash([14,10]);rounded(ctx,x,y,w,h,16);ctx.fillStyle='rgba(240,219,182,.45)';ctx.fill();ctx.lineWidth=4;ctx.strokeStyle='#b98b49';ctx.stroke();ctx.setLineDash([]);drawCentered(ctx,String(index).padStart(2,'0'),x+w/2,y+h/2-22,w-40,40,deckPalette.brown2);drawCentered(ctx,'EMPTY SLOT',x+w/2,y+h/2+30,w-40,25,'#9b7448');ctx.restore();}
@@ -85,7 +87,18 @@ async function renderDeck(view,{fetchImpl=globalThis.fetch}={}){
   drawCentered(ctx,battle?`${String(view.player||'PLAYER').toUpperCase()}  ·  ${view.total}/4 CARDS`:`PAGE ${view.page} / ${view.pages}  ·  ${view.total} CARDS`,width/2,battle?166:146,width-240,battle?27:25,deckPalette.brown2);
   const images=await artworkImages(canvas,view.cards,fetchImpl);
   if(battle){const cardW=390,cardH=490,gapX=36,gapY=34,startX=(width-cardW*2-gapX)/2,startY=215;for(let i=0;i<4;i++){const x=startX+(i%2)*(cardW+gapX),y=startY+Math.floor(i/2)*(cardH+gapY);if(view.cards[i])drawDeckCard(ctx,view.cards[i],images[i],x,y,cardW,cardH);else drawEmptySlot(ctx,i+1,x,y,cardW,cardH);}}
-  else{const cardW=310,cardH=310,gapX=28,gapY=24,startX=(width-cardW*3-gapX*2)/2,startY=190;view.cards.forEach((card,i)=>drawDeckCard(ctx,card,images[i],startX+(i%3)*(cardW+gapX),startY+Math.floor(i/3)*(cardH+gapY),cardW,cardH,{compact:true}));}
+  else{
+    const count=Math.max(1,Math.min(12,view.cards.length));
+    const columns=count===1?1:count<=4?2:3,rows=Math.ceil(count/columns),gapX=30,gapY=26;
+    const areaX=102,areaY=190,areaW=width-204,areaH=height-290;
+    const cardW=(areaW-gapX*(columns-1))/columns,cardH=(areaH-gapY*(rows-1))/rows;
+    const lastRow=count%columns||columns;
+    view.cards.forEach((card,i)=>{
+      const row=Math.floor(i/columns),items=row===rows-1?lastRow:columns;
+      const rowWidth=items*cardW+(items-1)*gapX,startX=(width-rowWidth)/2;
+      drawDeckCard(ctx,card,images[i],startX+(i%columns)*(cardW+gapX),areaY+row*(cardH+gapY),cardW,cardH,{compact:count>4});
+    });
+  }
   return c.toBuffer('image/png');
 }
 module.exports={scene,renderBattle,renderDeck,towerArena,shouldFlipSprite,W,H};

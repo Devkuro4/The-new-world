@@ -128,9 +128,10 @@ function run(state,ctx,command,args){
     const matches=list().map((card,index)=>({card,index})).filter(({card})=>{const m=meta(card);return !query||matchesWords(`${m.name} ${m.series} ${m.rarity}`,query);});
     const pages=Math.max(1,Math.ceil(matches.length/12));if(page<1||page>pages)throw Error(`Choose a page from 1 to ${pages}`);
     const pageCards=matches.slice((page-1)*12,page*12);
-    const rows=pageCards.map(({card,index})=>`${cardLine(card,index)} · ID ${cardReference(card)}`);
-    const countLabel=`${matches.length} ${matches.length===1?'Card':'Cards'}`;
-    return {text:UI.title('YOUR DECK')+`\n${countLabel} · Page ${page}/${pages}\n\n`+(rows.join('\n')||'No matching cards.')+`\n\n${page<pages?`${ctx.prefix}deck ${page+1} — Next page\n`:''}${ctx.prefix}card <number> — View card\n${ctx.prefix}deck <search> [page] — Filter collection`,deckVisual:{kind:'collection',player:ctx.label(p),page,pages,total:matches.length,cards:pageCards.map(({card,index})=>visualCard(card,index))}};
+    const rows=pageCards.map(({card,index})=>{const c=visualCard(card,index);return `${String(index+1).padStart(2,'0')} │ ${c.name}\n   Lv.${c.level} · HP ${c.hp}/${c.stats.HP} · ATK ${c.stats.ATK}`;});
+    const start=matches.length?(page-1)*12+1:0,end=Math.min(page*12,matches.length);
+    const hints=[page<pages?`${ctx.prefix}deck ${page+1} · Next`:null,`${ctx.prefix}card <number> · Details`].filter(Boolean).join('\n');
+    return {text:UI.title('YOUR DECK')+`\n${start}–${end} of ${matches.length} · Page ${page}/${pages}\n\n`+(rows.join('\n')||'No matching cards.')+(pageCards.length?`\n\n${hints}`:''),deckVisual:{kind:'collection',player:ctx.label(p),page,pages,total:matches.length,cards:pageCards.map(({card,index})=>visualCard(card,index))}};
   }
   case 'catalog':{
     const pageToken=args.at(-1),page=/^\d+$/.test(pageToken||'')?Number(pageToken):1;
@@ -175,8 +176,8 @@ function run(state,ctx,command,args){
     const currentDeck=selected(p);
     if(!args.length){
       const cards=currentDeck.map((c,i)=>visualCard(c,i));
-      const rows=cards.map((c,i)=>`${String(i+1).padStart(2,'0')}. ${c.name} · ${c.rarity} · Lv.${c.level}\n   HP ${c.hp}/${c.stats.HP} · ATK ${c.stats.ATK} · XP ${c.level===100?'MAX':`${c.xp}/${c.xpNext}`}\n   ID ${c.id}${exped.locked(p,c.uid)?' · On expedition':''}`);
-      return {text:UI.title('BATTLE DECK')+`\n${ctx.label(p)} · ${cards.length}/4 Cards\n\n`+(rows.join('\n\n')||`No battle-ready cards. Use ${ctx.prefix}starter`)+`\n\n${ctx.prefix}battledeck add <card number or ID>\n${ctx.prefix}battledeck replace <slot> <card number or ID>\n${ctx.prefix}battledeck remove <slot> · ${ctx.prefix}battledeck auto`,deckVisual:{kind:'battle',player:ctx.label(p),page:1,pages:1,total:cards.length,cards}};
+      const rows=cards.map((c,i)=>`${i+1} │ ${c.name}\n   Lv.${c.level} · HP ${c.hp}/${c.stats.HP} · ATK ${c.stats.ATK}${exped.locked(p,c.uid)?' · Away':''}`);
+      return {text:UI.title('BATTLE DECK')+`\n${cards.length}/4 selected\n\n`+(rows.join('\n')||`No cards selected. Use ${ctx.prefix}battledeck auto`)+`\n\n${ctx.prefix}battledeck add · replace · remove · auto`,deckVisual:{kind:'battle',player:ctx.label(p),page:1,pages:1,total:cards.length,cards}};
     }
     if((args.length===1&&/^\d+$/.test(args[0]))||(args.length===2&&args[1]==='moves')){
       if(!Number.isInteger(n)||n<1||n>currentDeck.length)throw Error('Invalid deck index');

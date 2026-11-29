@@ -22,12 +22,16 @@ const R=require('./registry.cjs');
   const battleDeck=adapter.run(state,ctx,'battledeck',[]);
   A.equal(battleDeck.deckVisual.kind,'battle');
   A.equal(battleDeck.deckVisual.cards.length,4);
-  A.match(battleDeck.text,/HP \d+\/\d+ · ATK \d+ · XP/);
+  A.match(battleDeck.text,/1 │ .+\n   Lv\.\d+ · HP \d+\/\d+ · ATK \d+/);
+  A.doesNotMatch(battleDeck.text,/XP|ID/);
 
   const noNetwork=async()=>{throw Error('offline test');};
   const collectionImage=await renderer.renderDeck(page1.deckVisual,{fetchImpl:noNetwork});
   A.equal(collectionImage.readUInt32BE(16),1200);
   A.equal(collectionImage.readUInt32BE(20),1600);
+  const singleCardPage=await renderer.renderDeck(page2.deckVisual,{fetchImpl:noNetwork});
+  A.equal(singleCardPage.readUInt32BE(16),1200);
+  A.equal(singleCardPage.readUInt32BE(20),1600);
   const battleImage=await renderer.renderDeck(battleDeck.deckVisual,{fetchImpl:noNetwork});
   A.equal(battleImage.readUInt32BE(16),1080);
   A.equal(battleImage.readUInt32BE(20),1350);
