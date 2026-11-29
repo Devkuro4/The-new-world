@@ -3867,7 +3867,7 @@ async function executeBuiltInCommand(
       current.votes = {};
       const won = winner(current);
       if (won) current.phase = 'ended'; else current.phase = 'day';
-      return `${result}\n\n${won || `*Living players*\n${roster(current, true)}\n\nDiscuss, accuse, then vote with *${p}mafia vote <number>*.`}`;
+      return `${result}\n\n${won || `The town square is open again. Everyone may now speak, discuss and accuse.\n\n*Living players*\n${roster(current, true)}\n\nVote with *${p}mafia vote <number>*.`}`;
     };
     const beginNight = (current: MafiaGame) => {
       current.phase = 'night';
@@ -3879,7 +3879,7 @@ async function executeBuiltInCommand(
         '🌙 Darkness folds over the village. Every sound feels closer; every neighbour feels dangerous.',
         '🌙 The final lantern goes out. Somewhere in the night, the Mafia begins to move.',
       ]);
-      return `${scene}\n\n*Night ${current.round}*\n\n*Living players*\n${roster(current, true)}\n\nSpecial roles: DM me your private action using the permanent seat number.`;
+      return `${scene}\n\n*Night ${current.round}*\n\n*Living players*\n${roster(current, true)}\n\nThe group is now closed. Special roles must DM Pieck using the permanent seat number.`;
     };
     const launchGame = (current: MafiaGame): BotReplyPayload => {
       const shuffled = [...current.players].sort(() => Math.random() - 0.5);
@@ -3897,7 +3897,18 @@ async function executeBuiltInCommand(
         return { jid: member.jid, text: `*🎭 YOUR MAFIA ROLE*\n\nRole: *${member.role.toUpperCase()}*\n\n${instruction}\n\n*Living players — permanent seat numbers*\n${roster(current, true)}\n\nKeep your role secret.`, mentions: member.role === 'mafia' ? mentionsFor(...mafiaMembers, ...current.players) : allPlayerMentions };
       });
       const humanHost = current.players.find(member => member.id === current.hostId);
-      return { text: `*🎭 MAFIA BEGINS*\n\nThe town gates close. Among the innocent, killers exchange silent glances. Trust nobody.\n\nHost: *${current.hostMode === 'bot' ? 'Pieck (automatic)' : tag(humanHost)}*\n\nRoles were sent privately to *${current.players.length} players*.\n\n*Living players — permanent seat numbers*\n${roster(current, true)}\n\n🌙 *Night 1* begins. Special roles should DM me now.`, mentions: allPlayerMentions, privateMessages, handler: 'Mafia' };
+      return {
+        text: `*🎭 MAFIA BEGINS*\n\nThe town gates close. Among the innocent, killers exchange silent glances. Trust nobody.\n\nHost: *${current.hostMode === 'bot' ? 'Pieck (automatic)' : tag(humanHost)}*\n\nRoles are being delivered privately to *${current.players.length} players*...`,
+        mentions: allPlayerMentions,
+        privateMessages,
+        handler: 'Mafia',
+        followUp: {
+          text: `🌙 The final lantern goes out. Somewhere in the darkness, the Mafia begins to move.\n\n*NIGHT 1*\n\n*Living players — permanent seat numbers*\n${roster(current, true)}\n\nThe group is now closed. Special roles must DM Pieck using their target's permanent seat number.`,
+          mentions: allPlayerMentions,
+          groupMode: 'announcement',
+          handler: 'Mafia',
+        },
+      };
     };
 
     if (action === 'start') {
@@ -3957,7 +3968,7 @@ async function executeBuiltInCommand(
         (!livingRoles.has('doctor') || game.night.save) &&
         (!livingRoles.has('detective') || game.night.inspect)
       );
-      const groupMessages = requiredDone ? [{ jid: gameKey, text: resolveNight(game), mentions: mentionsFor(...game.players) }] : undefined;
+      const groupMessages = requiredDone ? [{ jid: gameKey, text: resolveNight(game), mentions: mentionsFor(...game.players), groupMode: 'not_announcement' as const }] : undefined;
       const actionScene = action === 'kill'
         ? `🔪 Your target is chosen. The shadows close around *${tag(target)}*.`
         : action === 'save'
@@ -3980,13 +3991,13 @@ async function executeBuiltInCommand(
           const totals = Object.values(game.votes).reduce<Record<string, number>>((result, id) => { result[id] = (result[id] || 0) + 1; return result; }, {});
           const highest = Math.max(...Object.values(totals));
           const leaders = Object.entries(totals).filter(([, votes]) => votes === highest).map(([id]) => id);
-          if (leaders.length > 1) return { text: `⚖️ Accusations collide in the town square, but no verdict can be reached. *The vote is tied; nobody is eliminated.*\n\n${beginNight(game)}`, mentions: mentionsFor(...game.players), handler: 'Mafia' };
+          if (leaders.length > 1) return { text: `⚖️ Accusations collide in the town square, but no verdict can be reached. *The vote is tied; nobody is eliminated.*\n\n${beginNight(game)}`, mentions: mentionsFor(...game.players), groupMode: 'announcement', handler: 'Mafia' };
           const pluralityTarget = game.players.find(member => member.id === leaders[0] && member.alive);
           if (pluralityTarget) {
             pluralityTarget.alive = false;
             const won = winner(game);
             if (won) { game.phase = 'ended'; return { text: `⚖️ The crowd reaches its verdict. *${tag(pluralityTarget)} is cast out of the town.*\n\nTheir role was *${pluralityTarget.role.toUpperCase()}*.\n\n${won}`, mentions: mentionsFor(pluralityTarget), handler: 'Mafia' }; }
-            return { text: `⚖️ The crowd reaches its verdict. *${tag(pluralityTarget)} is cast out of the town.*\n\nTheir role was *${pluralityTarget.role.toUpperCase()}*.\n\n${beginNight(game)}`, mentions: mentionsFor(...game.players), handler: 'Mafia' };
+            return { text: `⚖️ The crowd reaches its verdict. *${tag(pluralityTarget)} is cast out of the town.*\n\nTheir role was *${pluralityTarget.role.toUpperCase()}*.\n\n${beginNight(game)}`, mentions: mentionsFor(...game.players), groupMode: 'announcement', handler: 'Mafia' };
           }
         }
         return { text: `🗳️ A voice rises above the frightened crowd. *${tag(voter)} accuses ${tag(target)}.*\n\nVotes: *${count}/${needed}* needed to eliminate.\nVotes cast: *${votesCast}/${alive(game).length}*`, mentions: mentionsFor(voter, target), handler: 'Mafia' };
@@ -3994,13 +4005,13 @@ async function executeBuiltInCommand(
       target.alive = false;
       const won = winner(game);
       if (won) { game.phase = 'ended'; return { text: `⚖️ The final vote is counted. *${tag(target)} is cast out of the town.*\n\nTheir role was *${target.role.toUpperCase()}*.\n\n${won}`, mentions: mentionsFor(target), handler: 'Mafia' }; }
-      return { text: `⚖️ The final vote is counted. *${tag(target)} is cast out of the town.*\n\nTheir role was *${target.role.toUpperCase()}*.\n\n${beginNight(game)}`, mentions: mentionsFor(...game.players), handler: 'Mafia' };
+      return { text: `⚖️ The final vote is counted. *${tag(target)} is cast out of the town.*\n\nTheir role was *${target.role.toUpperCase()}*.\n\n${beginNight(game)}`, mentions: mentionsFor(...game.players), groupMode: 'announcement', handler: 'Mafia' };
     }
     if (action === 'next') {
       if (game.hostMode === 'bot') return { text: 'Pieck is hosting and advances phases automatically.', handler: 'Mafia' };
       if (game.hostId !== player.id || chatMode !== 'group') return { text: 'Only the host can advance the phase in the group.', handler: 'Mafia', status: 'error' };
-      if (game.phase === 'night') return { text: resolveNight(game), mentions: mentionsFor(...game.players), handler: 'Mafia' };
-      if (game.phase === 'day') return { text: beginNight(game), mentions: mentionsFor(...game.players), handler: 'Mafia' };
+      if (game.phase === 'night') return { text: resolveNight(game), mentions: mentionsFor(...game.players), groupMode: 'not_announcement', handler: 'Mafia' };
+      if (game.phase === 'day') return { text: beginNight(game), mentions: mentionsFor(...game.players), groupMode: 'announcement', handler: 'Mafia' };
     }
     if (action === 'stop') {
       const staff = ['owner', 'admin', 'moderator'].includes(aiContext?.senderRole || player.role);
@@ -4009,7 +4020,7 @@ async function executeBuiltInCommand(
         : game.phase === 'lobby' ? game.hostId === player.id || staff : staff;
       if (!mayStop) return { text: game.hostMode === 'bot' ? 'Pieck is hosting. Only group staff can force-stop an active game.' : 'Only the player host or group staff can stop this game.', handler: 'Mafia', status: 'error' };
       delete botState.activeMafia[gameKey];
-      return { text: '🛑 Mafia game ended.', handler: 'Mafia' };
+      return { text: '🛑 Mafia game ended. The town gates reopen and everyone may speak.', groupMode: 'not_announcement', handler: 'Mafia' };
     }
     return { text: `*Mafia commands*\n\n${p}mafia start bot [7–20]\n${p}mafia start player\n${p}mafia join / status\n${p}mafia vote <number>\n\nPlayer-hosted only: ${p}mafia begin / next / stop\n\nNight roles receive their private DM commands.`, handler: 'Mafia' };
   }

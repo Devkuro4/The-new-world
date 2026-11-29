@@ -205,7 +205,8 @@ try {
   }
   assert.equal(mafiaStart.privateMessages?.length,7);
   assert.equal(mafiaStart.mentions?.length,7);
-  assert.match(mafiaStart.text,/1\. @700/);
+  assert.match(mafiaStart.followUp?.text,/1\. @700/);
+  assert.equal(mafiaStart.followUp?.groupMode,'announcement');
   assert.ok(mafiaStart.privateMessages?.every(message=>message.mentions?.length));
   assert.doesNotMatch(mafiaStart.text,/DOCTOR|DETECTIVE|CIVILIAN/);
   assert.equal(botState.activeMafia['123@g.us'].phase,'night');
@@ -218,9 +219,15 @@ try {
   assert.match((await command('.mafia stop',{senderRole:'admin'})).text,/ended/);
   await command('.mafia start player',{reactionSenderJid:'700@s.whatsapp.net'});
   for (let i=1;i<=6;i++) await command('.mafia join',{senderId:`wa-80${i}`,senderName:`Player ${i}`,reactionSenderJid:`80${i}@s.whatsapp.net`});
-  assert.equal((await command('.mafia begin')).privateMessages?.length,7);
-  assert.match((await command('.mafia next')).text,/Discuss|Town wins|Mafia wins/);
-  assert.match((await command('.mafia stop')).text,/ended/);
+  const playerHostedStart=await command('.mafia begin');
+  assert.equal(playerHostedStart.privateMessages?.length,7);
+  assert.equal(playerHostedStart.followUp?.groupMode,'announcement');
+  const playerHostedDay=await command('.mafia next');
+  assert.match(playerHostedDay.text,/discuss|Town wins|Mafia wins/i);
+  assert.equal(playerHostedDay.groupMode,'not_announcement');
+  const playerHostedStop=await command('.mafia stop');
+  assert.match(playerHostedStop.text,/ended/);
+  assert.equal(playerHostedStop.groupMode,'not_announcement');
   await command('.hotpotato start');
   await command('.hotpotato join',{senderId:'wa-811',senderName:'Potato Two'});
   await command('.hotpotato join',{senderId:'wa-812',senderName:'Potato Three'});

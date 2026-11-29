@@ -580,8 +580,27 @@ export async function sendBotReply(
         : { text: notice.text.slice(0, 4096) };
       const sent = await sock.sendMessage(notice.jid, content);
       trackSentId(sent?.key?.id);
+      if (notice.groupMode && notice.jid.endsWith('@g.us')) {
+        await sock.groupSettingUpdate(notice.jid, notice.groupMode);
+        groupMetadataCache.delete(notice.jid);
+      }
     } catch (error) {
       console.warn('[Baileys] group game notice failed:', error instanceof Error ? error.message : error);
+    }
+  }
+
+  if (reply.groupMode && remoteJid.endsWith('@g.us')) {
+    try {
+      await sock.groupSettingUpdate(remoteJid, reply.groupMode);
+      groupMetadataCache.delete(remoteJid);
+    } catch (error) {
+      console.warn('[Baileys] Mafia group mode update failed:', error instanceof Error ? error.message : error);
+      try {
+        const warning = await sock.sendMessage(remoteJid, { text: '⚠️ Pieck needs group-admin permission to automatically close and reopen the chat.' });
+        trackSentId(warning?.key?.id);
+      } catch {
+        // The game can continue even when group controls are unavailable.
+      }
     }
   }
 
