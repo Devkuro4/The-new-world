@@ -30,3 +30,7 @@ In Survival and Royale, mutual `ally` choices form an alliance that persists unt
 `npm run test:games` runs deterministic game checks and existing Mafia/Hot Potato checks with a mocked WhatsApp transport. The full TypeScript application was syntax-transpiled, not fully type-checked or tested on live WhatsApp. No Render deployment or remote GitHub changes were made.
 
 The bundled `server/data/party-words.txt` is derived from CMUdict; the license is in `server/data/party-words-LICENSE.txt`.
+
+## How to play
+
+Use `.game info` or `.games info` for the ten multiplayer guides, or `<game command> info` (for example `.wordbomb info`). Guides are text-only, do not change game sessions or timers, and award no XP.

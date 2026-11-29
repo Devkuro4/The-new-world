@@ -971,7 +971,8 @@ async function startSocket(): Promise<WASocket> {
         }
 
         const gameCommand = isCommand ? findCommand(text.slice(prefix.length).trim().split(/\s+/)[0])?.name : undefined;
-        const rapidGame = gameCommand === 'hotpotato' || gameCommand === 'mafia' || isPartyKind(gameCommand);
+        const isGameGuide = isCommand && text.slice(prefix.length).trim().split(/\s+/).slice(1).join(' ').toLowerCase() === 'info';
+        const rapidGame = !isGameGuide && (gameCommand === 'hotpotato' || gameCommand === 'mafia' || isPartyKind(gameCommand));
         if (isGroup && senderRole === 'everyone' && botState.groupSettings.antism && !rapidGame) {
           const now = Date.now();
           const key = `${remoteJid}:${senderIds[0]}`;

@@ -1,3 +1,4 @@
+import { gameGuide } from './gameGuides.ts';
 import { PARTY_DEFS, isPartyKind, createPartyEngine, deferPartyClock, type PartyGame, type PartyScores } from './partyGames.ts';
 import { type CardArtwork, loadCardArtwork } from './cardBattleArtwork.ts';
 import { normalizeDisplayName } from './unicodeText.ts';
@@ -1742,6 +1743,12 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
 
     if (params.chatMode !== 'group' && (CARD_BATTLE_COMMANDS.has(cmdDef.name) || (cmdDef.category === 'Admin' && cmdDef.name !== 'setxp'))) {
       return { text: 'This command is group-only.', handler: 'Command Router', status: 'blocked' };
+    }
+
+    // Read-only guides bypass game handlers, timers, XP and persistence.
+    if (!cmdDef.isCustom && argStr.toLowerCase() === 'info') {
+      const guide = gameGuide(cmdDef.name, prefix);
+      if (guide) return { text: guide, handler: 'Game Guide' };
     }
 
     botState.stats.totalCommands += 1;
@@ -4001,6 +4008,7 @@ async function executeBuiltInCommand(
         `• *Connect 4* — ${p}c4`,
         '',
         `New games: start [count], join, status, end, leaderboard.`,
+        `Use *${p}games info* for how to play.`,
         `Use *${p}menu games* for the full command list.`,
       ].join('\n'),
       handler: 'Games',

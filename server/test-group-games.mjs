@@ -29,6 +29,23 @@ try {
   const player = i => `wa-${700+i}`;
   const jid = i => `${700+i}@s.whatsapp.net`;
   const cmd = (text, i=0, options={}) => handleIncomingMessage({text, senderId:player(i), senderName:`Player ${i}`, senderRole:'everyone', source:'baileys', chatMode:'group', groupId:group, reactionSenderJid:jid(i), ...options});
+  const guideNames = ['mafia','hotpotato','impostor','redlight','survival','wordbomb','mystery','treasure','quizbattle','royale'];
+  for (const name of guideNames) {
+    const reply = await cmd(`.${name} info`);
+    assert.match(reply.text, /HOW TO PLAY/);
+    assert.equal(reply.thumbnail, undefined);
+    assert.equal(reply.handler, 'Game Guide');
+  }
+  const directory = await cmd('.game info');
+  assert.equal(directory.text, (await cmd('.games info')).text);
+  for (const name of guideNames) assert.ok(directory.text.includes(`.${name} info`));
+  await cmd('.hotpotato start');
+  const snapshot = JSON.stringify(botState.activeHotPotato[group]);
+  const xp = botState.players[player(0)].xp;
+  await cmd('.hotpotato info'); await cmd('.wordbomb info'); await cmd('.game info');
+  assert.equal(JSON.stringify(botState.activeHotPotato[group]), snapshot);
+  assert.equal(botState.players[player(0)].xp, xp);
+  await cmd('.hotpotato end');
   const log = [];
   const sock = { async sendMessage(to, content) {log.push({to,content}); return {key:{id:String(log.length)}};}, async groupSettingUpdate(to,mode) {log.push({to,mode});} };
   const send = (reply) => sendBotReply(sock,group,undefined,reply);
