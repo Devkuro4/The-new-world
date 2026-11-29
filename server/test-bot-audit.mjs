@@ -197,15 +197,23 @@ try {
   assert.equal(findCommand('mafia').name,'mafia');
   assert.equal(findCommand('potato').name,'hotpotato');
   assert.match((await command('.games')).text,/Mafia.*Hot Potato/s);
-  await command('.mafia start',{reactionSenderJid:'700@s.whatsapp.net'});
+  assert.match((await command('.mafia start')).text,/CHOOSE A MAFIA HOST/);
+  await command('.mafia start bot',{reactionSenderJid:'700@s.whatsapp.net'});
+  let mafiaStart;
   for (let i=1;i<=6;i++) {
-    await command('.mafia join',{senderId:`wa-80${i}`,senderName:`Player ${i}`,reactionSenderJid:`80${i}@s.whatsapp.net`});
+    mafiaStart=await command('.mafia join',{senderId:`wa-80${i}`,senderName:`Player ${i}`,reactionSenderJid:`80${i}@s.whatsapp.net`});
   }
-  const mafiaStart=await command('.mafia begin');
   assert.equal(mafiaStart.privateMessages?.length,7);
   assert.doesNotMatch(mafiaStart.text,/DOCTOR|DETECTIVE|CIVILIAN/);
   assert.equal(botState.activeMafia['123@g.us'].phase,'night');
   assert.match((await command('.mafia status')).text,/NIGHT/);
+  assert.equal((await command('.mafia begin')).status,'error');
+  assert.equal((await command('.mafia stop')).status,'error');
+  assert.match((await command('.mafia stop',{senderRole:'admin'})).text,/ended/);
+  await command('.mafia start player',{reactionSenderJid:'700@s.whatsapp.net'});
+  for (let i=1;i<=6;i++) await command('.mafia join',{senderId:`wa-80${i}`,senderName:`Player ${i}`,reactionSenderJid:`80${i}@s.whatsapp.net`});
+  assert.equal((await command('.mafia begin')).privateMessages?.length,7);
+  assert.match((await command('.mafia next')).text,/Discuss|Town wins|Mafia wins/);
   assert.match((await command('.mafia stop')).text,/ended/);
   await command('.hotpotato start');
   await command('.hotpotato join',{senderId:'wa-811',senderName:'Potato Two'});
