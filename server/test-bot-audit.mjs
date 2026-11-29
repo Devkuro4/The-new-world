@@ -193,10 +193,29 @@ try {
   assert.equal(findCommand('cardshop').name,'cardshop');
   assert.equal(findCommand('shop').name,'shop');
   assert.equal(findCommand('use').name,'use');
+  assert.equal(findCommand('games').name,'games');
+  assert.equal(findCommand('mafia').name,'mafia');
+  assert.equal(findCommand('potato').name,'hotpotato');
+  assert.match((await command('.games')).text,/Mafia.*Hot Potato/s);
+  await command('.mafia start',{reactionSenderJid:'700@s.whatsapp.net'});
+  for (let i=1;i<=6;i++) {
+    await command('.mafia join',{senderId:`wa-80${i}`,senderName:`Player ${i}`,reactionSenderJid:`80${i}@s.whatsapp.net`});
+  }
+  const mafiaStart=await command('.mafia begin');
+  assert.equal(mafiaStart.privateMessages?.length,7);
+  assert.doesNotMatch(mafiaStart.text,/DOCTOR|DETECTIVE|CIVILIAN/);
+  assert.equal(botState.activeMafia['123@g.us'].phase,'night');
+  assert.match((await command('.mafia status')).text,/NIGHT/);
+  assert.match((await command('.mafia stop')).text,/ended/);
+  await command('.hotpotato start');
+  await command('.hotpotato join',{senderId:'wa-811',senderName:'Potato Two'});
+  await command('.hotpotato join',{senderId:'wa-812',senderName:'Potato Three'});
+  assert.match((await command('.hotpotato begin')).text,/ROUND 1/);
+  assert.match((await command('.hotpotato stop')).text,/ended/);
   await command('.starter',{senderId:playerB,senderName:'Audit Bob'});
   await command('.starter');
   const colRes = await command('.cards');
-  assert.match(colRes.text,/^\*YOUR DECK\*\n1–4 of 4 · Page 1\/1\n\n01 │ .+\n   Lv\.\d+ · HP \d+\/\d+ · ATK \d+/);
+  assert.match(colRes.text,/^\*YOUR DECK\*\n\n1–4 of 4 · Page 1\/1\n\n01 │ .+\n   Lv\.\d+ · HP \d+\/\d+ · ATK \d+/);
   assert.doesNotMatch(colRes.text,/\bID\b/);
   assert.ok(!colRes.text.includes('Credits'));
   assert.ok(!colRes.text.includes('⚔'));

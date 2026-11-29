@@ -559,6 +559,29 @@ export async function sendBotReply(
     }
   }
 
+  for (const notice of reply.privateMessages || []) {
+    if (!notice.jid) continue;
+    try {
+      const sent = await sock.sendMessage(notice.jid, { text: notice.text.slice(0, 4096) });
+      trackSentId(sent?.key?.id);
+    } catch (error) {
+      console.warn('[Baileys] private game notice failed:', error instanceof Error ? error.message : error);
+    }
+  }
+
+  for (const notice of reply.groupMessages || []) {
+    if (!notice.jid) continue;
+    try {
+      const content = notice.mentions?.length
+        ? { text: notice.text.slice(0, 4096), mentions: notice.mentions }
+        : { text: notice.text.slice(0, 4096) };
+      const sent = await sock.sendMessage(notice.jid, content);
+      trackSentId(sent?.key?.id);
+    } catch (error) {
+      console.warn('[Baileys] group game notice failed:', error instanceof Error ? error.message : error);
+    }
+  }
+
   if (reply.followUp) {
     await sendBotReply(sock, remoteJid, quoted, reply.followUp, mentions, onTextSent);
   }
@@ -804,7 +827,8 @@ async function startSocket(): Promise<WASocket> {
         const rawText = extractMessageText(msg);
         if (!rawText) continue;
         const isGroup = remoteJid.endsWith('@g.us');
-        if (!isGroup) continue;
+        const isMafiaDm = !isGroup && rawText.toLowerCase().startsWith(`${prefix}mafia`);
+        if (!isGroup && !isMafiaDm) continue;
 
         const isCommand = rawText.startsWith(prefix);
         if (msg.key.fromMe && !isCommand) continue;
@@ -813,14 +837,14 @@ async function startSocket(): Promise<WASocket> {
         if (!respondNormally && !Object.values(botState.players).some(player => player.afkReason)) continue;
         const text = isCommand ? rawText : stripBotMention(sock, rawText);
 
-        const senderJid = userJid(msg.key.participant) ?? userJid(msg.key.participantAlt);
+        const senderJid = userJid(msg.key.participant) ?? userJid(msg.key.participantAlt) ?? (!isGroup ? userJid(remoteJid) : undefined);
         if (!senderJid) continue;
-        const meta = await getGroupMeta(sock, remoteJid);
+        const meta = isGroup ? await getGroupMeta(sock, remoteJid) : null;
         const participants = meta?.participants ?? [];
         const senderJids = identityJids(senderJid, msg.key.participantAlt, participants);
         const senderIds = msg.key.fromMe ? ['owner-kuro'] : accountIds(senderJids, botState.config.ownerNumber || '');
         const senderId = senderIds.find(id => Object.hasOwn(botState.players, id)) ?? senderIds[0];
-        const welcome = takeAfkReturn(senderId, rawText);
+        const welcome = isGroup ? takeAfkReturn(senderId, rawText) : undefined;
         if (welcome) {
           try {
             const sent = await sock.sendMessage(remoteJid, { text: welcome }, { quoted: msg });
@@ -909,9 +933,9 @@ async function startSocket(): Promise<WASocket> {
           hasTargetMention: mentions.length > 0,
           senderName,
           senderRole,
-          chatMode: 'group' as const,
+          chatMode: isGroup ? 'group' as const : 'dm' as const,
           source: 'baileys' as const,
-          groupId: remoteJid,
+          groupId: isGroup ? remoteJid : undefined,
           messageId: msg.key.id || undefined,
           quotedMessageId: context?.stanzaId || undefined,
           quotedSenderId: context?.participant || undefined,
