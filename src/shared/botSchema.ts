@@ -376,7 +376,7 @@ export const DEFAULT_COMMANDS: BotCommandDef[] = [
   { name: 'chess', category: 'Games', description: 'Show chess availability', usage: '.chess', role: 'everyone', enabled: true },
   { name: 'aquiz', category: 'Games', description: 'Start a live Anime Trivia challenge with button answers', usage: '.aquiz', role: 'everyone', enabled: true },
   { name: 'games', category: 'Games', description: 'View group party games and solo games', usage: '.games', role: 'everyone', enabled: true },
-  { name: 'mafia', category: 'Games', description: 'Play a narrated social-deduction game with private roles', usage: '.mafia <start|join|begin|status|vote|next|stop>', role: 'everyone', enabled: true },
+  { name: 'mafia', category: 'Games', description: 'Play Mafia with Pieck or a player hosting', usage: '.mafia start <bot [7–20]|player>', role: 'everyone', enabled: true },
   { name: 'hotpotato', aliases: ['potato'], category: 'Games', description: 'Play elimination Hot Potato with the whole group', usage: '.hotpotato <start|join|begin|pass|status|stop>', role: 'everyone', enabled: true },
 
   // Events & Guilds
