@@ -1,3 +1,4 @@
+import {restoreBandwidth,flushBandwidth} from './server/bandwidth.ts';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -110,6 +111,7 @@ async function startServer() {
   const adminPassword = process.env.ADMIN_PASSWORD;
   if (cloudEnabled && !adminPassword) throw new Error('ADMIN_PASSWORD is required with cloud storage');
   await restoreCloudState();
+  await restoreBandwidth();
   const app = express();
   const port = Number(process.env.PORT) || 3000;
 
@@ -161,7 +163,7 @@ async function startServer() {
     if (validSession(parseCookies(req.headers.cookie)[cookieName])) return next();
     res.status(401).json({ error: 'Authentication required.' });
   });
-  const shutdown = () => { flushStateNow(); void flushBotSnapshot().finally(() => process.exit(0)); };
+  const shutdown = () => { flushStateNow(); void Promise.allSettled([flushBotSnapshot(),flushBandwidth()]).finally(() => process.exit(0)); };
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
   // ── HEALTH & STATE API ──

@@ -1,3 +1,4 @@
+import {coalescedSave} from './coalescedSave.ts';
 import { BufferJSON, initAuthCreds, proto, type AuthenticationState } from '@whiskeysockets/baileys';
 import { readCloud, writeCloud, deleteCloud } from './supabaseStore.ts';
 let saved = false;
@@ -20,7 +21,7 @@ export async function useCloudAuthState(): Promise<{state: AuthenticationState; 
   const data = raw ? JSON.parse(raw, BufferJSON.reviver) : { creds: initAuthCreds(), keys: {} };
   const current = ++generation;
   saved = !!data.creds.registered;
-  const save = async () => {
+  const save = coalescedSave(async () => {
     if (current !== generation) return;
     const snapshot = JSON.stringify(data, BufferJSON.replacer);
     const task = tail.catch(() => {}).then(async () => {
@@ -32,7 +33,7 @@ export async function useCloudAuthState(): Promise<{state: AuthenticationState; 
     });
     tail = task;
     await task;
-  };
+  });
   const state: AuthenticationState = {
     creds: data.creds,
     keys: {

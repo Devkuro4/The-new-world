@@ -1,3 +1,4 @@
+import {restoreBandwidth,flushBandwidth} from './bandwidth.ts';
 import crypto from 'node:crypto';
 import { autoResumeBaileysIfSaved, pauseBaileysForStandby } from './baileysManager.ts';
 import { restoreCloudState, flushStateNow } from './botEngine.ts';
@@ -63,6 +64,7 @@ function setConnectionForRecord(next: ControlRecord): Promise<void> {
       // A warm standby may have an old in-memory snapshot. Reload the newest
       // shared progress before it accepts any WhatsApp commands.
       await restoreCloudState();
+      await restoreBandwidth();
       await autoResumeBaileysIfSaved();
       connectionMode = 'active';
     } else {
@@ -73,7 +75,7 @@ function setConnectionForRecord(next: ControlRecord): Promise<void> {
       if (connectionMode === 'active') {
         await new Promise(resolve => setTimeout(resolve, 1000));
         flushStateNow();
-        await flushBotSnapshot();
+        await Promise.all([flushBotSnapshot(),flushBandwidth()]);
       }
       connectionMode = 'standby';
     }

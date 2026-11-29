@@ -1,6 +1,10 @@
+import {canUpload,reserveUpload,countTraffic,bandwidthMode} from './bandwidth.ts';
+import {getMediaRef,saveMediaRef,forgetMediaRef} from './mediaReferences.ts';
+import {createCanvas,loadImage} from '@napi-rs/canvas';
 import { PLAY_LIMIT } from './apifyAudio.ts';
 import { broadcastHiddenAnnouncement, hiddenAnnouncementText } from './hiddenAnnouncement.ts';
 const activePlayUsers = new Set<string>();
+const lastPlay = new Map<string,number>();
 import { applyTextUi } from './textUi.ts';
 import { groupOf } from './community.ts';
 import { isPartyKind } from './partyGames.ts';
@@ -14,6 +18,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import makeWASocket, {
   Browsers,
+  generateWAMessageFromContent,
+  proto,
   DisconnectReason,
   downloadMediaMessage,
   fetchLatestBaileysVersion,
@@ -339,11 +345,15 @@ function extractTargetJids(msg: WAMessage): string[] {
 async function getGroupMeta(sock: WASocket, groupJid: string): Promise<GroupMetadata | null> {
   const cached = groupMetadataCache.get(groupJid);
   if (cached && Date.now() - cached.fetchedAt < 60_000) {
+    if(Date.now()-cached.fetchedAt>=40_000&&!groupMetaPending.has(groupJid))void refreshGroupMeta(sock,groupJid);
     return cached.meta;
   }
+  return refreshGroupMeta(sock,groupJid);
+}
+async function refreshGroupMeta(sock:WASocket,groupJid:string):Promise<GroupMetadata|null>{
   const pending = groupMetaPending.get(groupJid);
   if (pending) return pending;
-  const request = sock.groupMetadata(groupJid).then(meta => { cacheMetadata(groupJid, meta); return meta; }).catch(() => null).finally(() => groupMetaPending.delete(groupJid));
+  const request = sock.groupMetadata(groupJid).then(meta => { if(activeSock===sock && groupMetaPending.get(groupJid)===request)cacheMetadata(groupJid, meta); return groupMetaPending.get(groupJid)===request?meta:null; }).catch(() => null).finally(() => {if(groupMetaPending.get(groupJid)===request)groupMetaPending.delete(groupJid);});
   groupMetaPending.set(groupJid, request);
   return request;
 }
@@ -398,13 +408,42 @@ async function refreshGroupsList(sock: WASocket): Promise<BaileysGroupSummary[]>
   }
 }
 
+function refAccount(sock:WASocket){return sock.user?.id||'';}
+async function relayReference(sock:WASocket,jid:string,key:string,kind:'audio'|'video',quoted?:WAMessage,caption?:string,mentions?:string[]){
+  const account=refAccount(sock);if(!account||typeof sock.relayMessage!=='function')return false;
+  const media=await getMediaRef(account,key);if(!media)return false;
+  try {
+    const body={...media,...(kind==='video'?{caption:caption||'',gifPlayback:true}:{}),...(mentions?.length?{contextInfo:{mentionedJid:mentions}}:{})};
+    const generated=generateWAMessageFromContent(jid,proto.Message.fromObject(kind==='audio'?{audioMessage:body}:{videoMessage:body}),{userJid:account,quoted});
+    if(!generated.message||!generated.key.id)throw new Error('Invalid media reference');
+    await sock.relayMessage(jid,generated.message,{messageId:generated.key.id});
+    countTraffic('other',Buffer.byteLength(JSON.stringify(generated.message))+2048);trackSentId(generated.key.id);return true;
+  }catch{forgetMediaRef(account,key);return false;}
+}
+async function compressImage(bytes:Buffer){
+  try{const image=await loadImage(bytes);const reduced=bandwidthMode()!=='Normal';const max=reduced?700:1000;const scale=Math.min(1,max/Math.max(image.width,image.height));const c=createCanvas(Math.max(1,Math.round(image.width*scale)),Math.max(1,Math.round(image.height*scale)));const ctx=c.getContext('2d');ctx.fillStyle='#111111';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(image,0,0,c.width,c.height);const out=c.toBuffer('image/jpeg',reduced?65:82);return out.length<bytes.length||scale<1?out:bytes;}catch{return bytes;}
+}
+function installBandwidthGuard(sock:WASocket){
+  const original=sock.sendMessage.bind(sock);
+  sock.sendMessage=(async(jid:any,content:any,options:any)=>{
+    if(Buffer.isBuffer(content.image))content={...content,image:await compressImage(content.image)};
+    const bucket=content.audio?'audio':content.image?'images':content.video||content.document||content.sticker?'reactions':undefined;
+    if(bucket){const value=content.audio||content.image||content.video||content.document||content.sticker;
+      // All ordinary bot media paths pass buffers. Unknown lengths are blocked to avoid an unbounded upload.
+      if(!Buffer.isBuffer(value)||!reserveUpload(bucket,value.length))throw new Error('Monthly media bandwidth protection is active.');
+    }else{countTraffic('other',Math.min(64_000,Buffer.byteLength(JSON.stringify(content)))+512);}
+    return original(jid,content,options);
+  }) as WASocket['sendMessage'];
+}
+
 async function sendMediaFile(
   sock: WASocket,
   remoteJid: string,
   quoted: WAMessage | undefined,
   kind: 'audio' | 'video',
   filePath: string,
-  strictPlay = false
+  strictPlay = false,
+  referenceKey?:string
 ): Promise<void> {
   try {
     if (strictPlay && fs.statSync(filePath).size > PLAY_LIMIT) throw new Error('Audio exceeds 10 MB.');
@@ -417,8 +456,9 @@ async function sendMediaFile(
       { quoted }
     );
     trackSentId(sent?.key?.id);
+    if(strictPlay&&referenceKey&&refAccount(sock))saveMediaRef(refAccount(sock),referenceKey,sent?.message?.audioMessage);
   } catch {
-    if (strictPlay) { const sent = await sock.sendMessage(remoteJid, {text:'⚠️ Audio could not be sent. Try a shorter song.'}, {quoted}); trackSentId(sent?.key?.id); }
+    if (strictPlay) { const sent = await sock.sendMessage(remoteJid, {text:canUpload('audio')?'⚠️ Audio could not be sent. Try a shorter song.':'⚠️ New audio uploads are paused to protect the monthly bandwidth budget.'}, {quoted}); trackSentId(sent?.key?.id); }
   } finally {
     fs.rmSync(filePath, { force: true });
   }
@@ -476,9 +516,13 @@ export async function sendBotReply(
     const reactionMentions = reaction.mentions;
     reply.text = reaction.text;
     try {
+      const refKey=`reaction:${reply.reactionTag}`;
+      if(await relayReference(sock,remoteJid,refKey,'video',quoted,reply.text,reactionMentions))return;
+      if(!canUpload('reactions'))throw new Error('Media budget reached');
       const video = await reactionVideo(reply.reactionTag);
       const sent = await sock.sendMessage(remoteJid, { video, gifPlayback: true, caption: reply.text, mentions: reactionMentions }, { quoted });
       trackSentId(sent?.key?.id);
+      if(refAccount(sock))saveMediaRef(refAccount(sock),refKey,sent?.message?.videoMessage);
       return;
     } catch {
       const sent = await sock.sendMessage(remoteJid, { text: `${reply.text}\n(GIF temporarily unavailable.)`, mentions: reactionMentions }, { quoted });
@@ -626,10 +670,13 @@ export async function sendBotReply(
   }
 
   if (reply.startPendingMedia || reply.pendingMedia) {
+    const strict=reply.handler==='Apify';const referenceKey=strict&&reply.pendingLink?`song:${reply.pendingLink}`:undefined;
+    if(referenceKey&&await relayReference(sock,remoteJid,referenceKey,'audio',quoted))return;
+    if(strict&&!canUpload('audio')){const sent=await sock.sendMessage(remoteJid,{text:'New music uploads are paused to protect the monthly bandwidth budget. Cached WhatsApp audio can still play.'},{quoted});trackSentId(sent?.key?.id);return;}
     const result = await (reply.startPendingMedia ? reply.startPendingMedia() : reply.pendingMedia!);
     const kind = reply.pendingKind || 'audio';
     if (result.path) {
-      await sendMediaFile(sock, remoteJid, quoted, kind, result.path, reply.handler === 'Apify');
+      await sendMediaFile(sock, remoteJid, quoted, kind, result.path, strict, referenceKey);
     } else {
       const failure = await sock.sendMessage(
         remoteJid,
@@ -889,6 +936,8 @@ async function startSocket(): Promise<WASocket> {
     cachedGroupMetadata: async jid => groupMetadataCache.get(jid)?.meta,
   });
 
+  installBandwidthGuard(sock);
+  groupMetadataCache.clear();groupMetaPending.clear();
   activeSock = sock;
 
   sock.ev.on('creds.update', () => { if (activeSock === sock) void saveCreds().catch(err => { lastError = 'WhatsApp credential save failed'; console.error(lastError, err); }); });
@@ -943,11 +992,11 @@ async function startSocket(): Promise<WASocket> {
     }
   });
 
-  sock.ev.on('groups.update', updates => { for (const update of updates) { if (update.id) groupMetadataCache.delete(update.id); } });
+  sock.ev.on('groups.update', updates => { if(activeSock!==sock)return; for (const update of updates) { if (update.id) {groupMetadataCache.delete(update.id);groupMetaPending.delete(update.id);} } });
   sock.ev.on('group-participants.update', async (ev) => {
     if (activeSock !== sock) return;
     try {
-      groupMetadataCache.delete(ev.id);
+      groupMetadataCache.delete(ev.id);groupMetaPending.delete(ev.id);
       const meta = await getGroupMeta(sock, ev.id);
       const groupName = meta?.subject || groupSettingsFor(ev.id).groupName;
       for (const participant of ev.participants) {
@@ -979,6 +1028,7 @@ async function startSocket(): Promise<WASocket> {
 
     await Promise.all(upsert.messages.map(async msg => {
       let playKeys: string[] = [];
+      const started=performance.now();let metaMs=0,engineMs=0,sendMs=0;let measuredCommand=false;
       try {
         if (!msg.message) return;
         if (msg.key.id && sentMessageIds.has(msg.key.id)) return;
@@ -995,6 +1045,7 @@ async function startSocket(): Promise<WASocket> {
         if (!isGroup && !isMafiaDm) return;
 
         const isCommand = rawText.startsWith(prefix);
+        measuredCommand=isCommand;
         if (msg.key.fromMe && !isCommand) return;
         const taggedOrReplied = isBotTaggedOrReplied(sock, msg, rawText);
         const respondNormally = isCommand || taggedOrReplied || mentionsName(rawText, botState.config.botName);
@@ -1004,8 +1055,11 @@ async function startSocket(): Promise<WASocket> {
 
         const senderJid = userJid(msg.key.participant) ?? userJid(msg.key.participantAlt) ?? (!isGroup ? userJid(remoteJid) : undefined);
         if (!senderJid) return;
+        const metaStart=performance.now();
         const meta = isGroup ? (respondNormally || moderationCheck ? await getGroupMeta(sock, remoteJid) : groupMetadataCache.get(remoteJid)?.meta || null) : null;
+        metaMs=performance.now()-metaStart;
         const participants = meta?.participants ?? [];
+        const botJids=identityJids(sock.user?.id,sock.user?.lid);
         const senderJids = identityJids(senderJid, isGroup ? msg.key.participantAlt : msg.key.remoteJidAlt, participants);
         rememberIdentity(senderJids);
         if (senderJids.length === 1 && senderJid.endsWith('@lid') && !(isGroup ? msg.key.participantAlt : msg.key.remoteJidAlt)) {
@@ -1111,7 +1165,7 @@ async function startSocket(): Promise<WASocket> {
           chatMode: isGroup ? 'group' as const : 'dm' as const,
           source: 'baileys' as const,
           groupId: isGroup ? remoteJid : undefined,
-          groupMembers: meta ? participants.flatMap(member=>{const jids=identityJids(member.id,undefined,[member]);if(jids.some(j=>identityJids(sock.user?.id,sock.user?.lid).includes(j)))return [];const ids=accountIds(jids,botState.config.ownerNumber||'');const id=ids.find(id=>Object.hasOwn(botState.players,id))||ids[0];return id?[{id,jid:member.id}]:[];}) : undefined,
+          groupMembers: meta ? participants.flatMap(member=>{const jids=identityJids(member.id,undefined,[member]);if(jids.some(j=>botJids.includes(j)))return [];const ids=accountIds(jids,botState.config.ownerNumber||'');const id=ids.find(id=>Object.hasOwn(botState.players,id))||ids[0];return id?[{id,jid:member.id}]:[];}) : undefined,
           messageId: msg.key.id || undefined,
           quotedMessageId: context?.stanzaId || undefined,
           quotedSenderId: context?.participant || undefined,
@@ -1126,9 +1180,14 @@ async function startSocket(): Promise<WASocket> {
         if (gameCommand === 'play') {
           const keys = [...new Set([senderId, ...senderIds])];
           if (keys.some(id => activePlayUsers.has(id))) { await sendBotReply(sock, remoteJid, msg, {text:'⏳ You already have an active music request.',handler:'Apify',status:'error'}); return; }
-          playKeys = keys; keys.forEach(id=>activePlayUsers.add(id));
+          const now=Date.now();
+          if(keys.some(id=>now-(lastPlay.get(id)||0)<30_000)){await sendBotReply(sock,remoteJid,msg,{text:'Wait 30 seconds between music requests.',handler:'Apify',status:'error'});return;}
+          if(lastPlay.size>5000)for(const [id,t] of lastPlay)if(now-t>=30_000)lastPlay.delete(id);
+          playKeys = keys; keys.forEach(id=>{activePlayUsers.add(id);lastPlay.set(id,now);});
         }
+        const engineStart=performance.now();
         const reply = await handleIncomingMessage(incoming);
+        engineMs=performance.now()-engineStart;
 
         if (effect.hiddenAnnouncement && reply.status !== 'error' && reply.status !== 'blocked') {
           try {
@@ -1165,14 +1224,16 @@ async function startSocket(): Promise<WASocket> {
           const key = aiReplyThreads.get(incoming);
           if (key) linkReply(incoming, incoming.senderId, key, id);
         });
+        const sendStart=performance.now();
         if (rapidGame && isGroup) {
           const arm = deferGameClock(remoteJid, kind, beforeClock);
           await enqueueGameNotice(remoteJid, async () => { try { await deliver(); } finally { arm(); } });
         } else await deliver();
+        sendMs=performance.now()-sendStart;
       } catch (err) {
         lastError = err instanceof Error ? err.message : 'Message handler error';
         console.error('[Baileys] incoming message error:', err);
-      } finally { playKeys.forEach(id=>activePlayUsers.delete(id)); }
+      } finally { playKeys.forEach(id=>activePlayUsers.delete(id)); if(measuredCommand&&process.env.PIECK_LATENCY_LOG==='on')console.info(`[Latency] total=${Math.round(performance.now()-started)}ms metadata=${Math.round(metaMs)}ms engine=${Math.round(engineMs)}ms delivery=${Math.round(sendMs)}ms`); }
     }));
   });
 

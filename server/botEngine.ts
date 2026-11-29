@@ -1,4 +1,5 @@
-import { getApifyAudio, youtubeId, canonicalYoutube, apifyConfigured } from './apifyAudio.ts';
+import {bandwidthReport,reserveApifyRun} from './bandwidth.ts';
+import { getApifyAudio, youtubeId, canonicalYoutube, apifyConfigured, musicStats, setApifyBudgetGuard } from './apifyAudio.ts';
 import { cosmeticCommand } from './cosmetics.ts';
 import { settleWars, newCommunity, communityCommand, COMMUNITY_COMMANDS, extra, groupOf, settingsFor, observe, observeJoin, passive, progress, panel, tag as communityTag, type Community, type Member } from './community.ts';
 import { levelForXp, migrateXp } from './progression.ts';
@@ -51,6 +52,8 @@ import {
   savePlayerAvatar,
   savePlayerCover,
 } from './profileRenderer.ts';
+
+setApifyBudgetGuard(reserveApifyRun);
 
 const CARD_BATTLE_COMMANDS = new Set([
   'cb', 'starter', 'cards', 'catalog', 'ss', 'ci', 'card', 'deck', 'battledeck', 'swap', 't2col', 'wild', 'claim', 'pvp', 'tower', 'next',
@@ -381,7 +384,7 @@ export async function restoreCloudState(): Promise<void> {
 
 let stateSaveTimer: ReturnType<typeof setTimeout> | undefined;
 export function persistState(): void {
-  if (!stateSaveTimer) stateSaveTimer = setTimeout(flushStateNow, 250);
+  if (!stateSaveTimer) stateSaveTimer = setTimeout(flushStateNow, 1500);
 }
 export function flushStateNow(): void {
   if (stateSaveTimer) clearTimeout(stateSaveTimer);
@@ -884,7 +887,12 @@ async function searchYouTubeFast(query: string): Promise<YtResult | null> {
   return null;
 }
 
+const ytSearchCache=new Map<string,{expires:number,result:YtResult}>();
 async function searchYouTube(query: string): Promise<YtResult | null> {
+  const key=query.trim().toLowerCase();const cached=ytSearchCache.get(key);if(cached&&cached.expires>Date.now())return cached.result;
+  const result=await searchYouTubeUncached(query);if(result){if(ytSearchCache.size>=500)ytSearchCache.delete(ytSearchCache.keys().next().value!);ytSearchCache.set(key,{expires:Date.now()+6*3600_000,result});}return result;
+}
+async function searchYouTubeUncached(query: string): Promise<YtResult | null> {
   try {
     const fast = await searchYouTubeFast(query);
     if (fast) return fast;
@@ -4440,6 +4448,11 @@ async function executeBuiltInCommand(
       imageUrl: img,
       handler: 'Anime Media Search',
     };
+  }
+
+  if (cmd === 'bandwidth' || cmd === 'playstats') {
+    if (roleLevel(aiContext?.senderRole || player.role)<2) return {text:'Moderators and owner only.',handler:'Admin',status:'blocked'};
+    return {text:cmd==='bandwidth'?`📊 BANDWIDTH USAGE\n\n${bandwidthReport()}`:`🎵 MUSIC PROVIDERS\n\n${musicStats()}\n\n${bandwidthReport()}`,handler:'Admin'};
   }
 
   if (cmd === 'play') {
