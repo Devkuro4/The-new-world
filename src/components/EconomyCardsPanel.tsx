@@ -267,13 +267,13 @@ export const EconomyCardsPanel: React.FC<EconomyCardsPanelProps> = ({
                   const cardBusy = downloadingKey === `card:${card.card_id}`;
                   const seriesBusy = downloadingKey === `card-series:${card.card_id}`;
                   return (
-                    <article key={card.card_id} className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
-                      <div className="aspect-[5/7] bg-slate-200">
+                    <article key={card.card_id} className="overflow-hidden rounded-xl bg-white transition-transform hover:-translate-y-0.5">
+                      <div className="aspect-[5/7] overflow-hidden rounded-xl bg-slate-100 shadow-sm">
                         <img
                           src={card.image_url}
                           alt={`${card.character_name} card`}
                           loading="lazy"
-                          className="h-full w-full object-cover"
+                          className="h-full w-full object-contain"
                         />
                       </div>
                       <div className="space-y-1.5 p-3">
