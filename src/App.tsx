@@ -169,22 +169,14 @@ export default function App() {
     if (authState === 'authenticated') void fetchState();
   }, [authState, fetchState]);
 
-  const runtimeConfigured = Boolean(runtime?.configured);
   useEffect(() => {
-    if (authState !== 'authenticated' || !runtimeConfigured) return;
-    const poll = async () => {
-      if (document.hidden) return;
+    if (authState !== 'authenticated') return;
+    const timer = window.setInterval(async () => {
       const res = await fetch('/api/runtime/status').catch(() => null);
       if (res?.ok) setRuntime(await res.json() as RuntimeStatus);
-    };
-    const timer = window.setInterval(() => { void poll(); }, 20000);
-    const onVisible = () => { if (!document.hidden) void poll(); };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [authState, runtimeConfigured]);
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [authState]);
 
   const handleSwitchServer = async () => {
     if (!runtime?.configured) return;

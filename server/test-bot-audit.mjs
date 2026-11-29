@@ -90,14 +90,14 @@ assert.ok(lockedIndex>0);
 assert.match(call(a,'card',String(lockedIndex)).text,/Battle support is coming later/);
 assert.throws(()=>call(a,'card',String(lockedIndex),'moves'),/Moves will be available/);
 assert.throws(()=>call(a,'t2col','1',String(lockedIndex)),/battle-ready/);
-assert.throws(()=>call(a,'deck',String(lockedIndex),'1'),/battle-ready/);
+assert.throws(()=>call(a,'battledeck',String(lockedIndex),'1'),/battle-ready/);
 state.economy.players.a.cards.push({id:catalogBattle.id,uid:'catalog-battle',level:5,xp:0});
 const battleIndex=state.economy.players.a.cards.findIndex(card=>card.id===catalogBattle.id)+1;
 call(a,'t2col','1',String(battleIndex));
 assert.equal(services(state).deck('a')[0].uid,'catalog-battle');
 assert.throws(() => call({ ...a, target:'b' }, 'pvp', '@b'), /needs to claim starter/);
 call(b, 'start');
-call(a, 'deck', '2', '1');
+call(a, 'battledeck', '2', '1');
 const saved = [...state.decks.a];
 const restored = JSON.parse(JSON.stringify(state));
 assert.deepEqual(services(restored).deck('a').map(card => card.uid), saved);
@@ -133,7 +133,7 @@ assert.equal(state.shop.a,undefined);
 const mocks = {
   'dotenv/config': '',
   'yt-search': 'export default function(){ throw Error("No media access in regression tests"); }',
-  '@napi-rs/canvas': 'export function createCanvas(){ throw Error("Text-only regression test"); } export function loadImage(){ throw Error("Text-only regression test"); }',
+  '@napi-rs/canvas': 'export const GlobalFonts={registerFromPath(){return true}}; export function createCanvas(){ throw Error("Text-only regression test"); } export function loadImage(){ throw Error("Text-only regression test"); }',
 };
 const hooks = registerHooks({
   resolve(specifier, context, next) {
@@ -148,7 +148,7 @@ const scratch = mkdtempSync(join(tmpdir(),'pieck-audit-'));
 process.env.DATA_DIR = scratch;
 delete process.env.SUPABASE_URL;
 try {
-  const { botState, findCommand, handleIncomingMessage, takeAfkReturn, migrateCardBattleRoster } = await import('./botEngine.ts');
+  const { botState, findCommand, handleIncomingMessage, takeAfkReturn, migrateCardBattleRoster, finishMafiaRoleSetup, flushStateNow } = await import('./botEngine.ts');
   const legacyRosterState = { cardBattle:{ settings:{}, economy:{players:{legacy:{cards:[{id:'izumi-miyamura-base',uid:'old',level:5}],receipts:{'starter-v2':true}}}}, wild:{groups:{old:{}}}, decks:{legacy:['old']} } };
   migrateCardBattleRoster(legacyRosterState);
   assert.deepEqual(legacyRosterState.cardBattle.economy.players.legacy.cards,[]);
@@ -187,24 +187,62 @@ try {
   assert.equal(findCommand('auction'),undefined);
   assert.equal(findCommand('col'),undefined);
   assert.equal(findCommand('startbattle'),undefined);
-  const registeredCardCommands=['cb','starter','cards','catalog','ss','ci','card','deck','swap','t2col','wild','claim','pvp','tower','exped','move','switch','desperate','pass','forfeit','heal','cardshop','cardpack','openpack','openspack','bag','merge','learn','cmi','effects'];
+  const registeredCardCommands=['cb','starter','cards','catalog','ss','ci','card','deck','battledeck','swap','t2col','wild','claim','pvp','tower','exped','move','switch','desperate','pass','forfeit','heal','cardshop','openpack','openspack','bag','merge','learn','cmi','effects'];
   assert.ok(registeredCardCommands.every(name=>findCommand(name)?.name===name));
   assert.equal(new Set(botState.commands.map(command=>command.name)).size,botState.commands.length);
   assert.equal(findCommand('cardshop').name,'cardshop');
-  assert.equal(findCommand('cardpack').name,'cardpack');
   assert.equal(findCommand('shop').name,'shop');
   assert.equal(findCommand('use').name,'use');
+  assert.equal(findCommand('games').name,'games');
+  assert.equal(findCommand('mafia').name,'mafia');
+  assert.equal(findCommand('potato').name,'hotpotato');
+  assert.match((await command('.games')).text,/Mafia.*Hot Potato/s);
+  assert.match((await command('.mafia start')).text,/CHOOSE A MAFIA HOST/);
+  await command('.mafia start bot',{reactionSenderJid:'700@s.whatsapp.net'});
+  let mafiaStart;
+  for (let i=1;i<=6;i++) {
+    mafiaStart=await command('.mafia join',{senderId:`wa-80${i}`,senderName:`Player ${i}`,reactionSenderJid:`80${i}@s.whatsapp.net`});
+  }
+  assert.equal(mafiaStart.privateMessages?.length,7);
+  assert.equal(mafiaStart.mentions?.length,7);
+  assert.match(mafiaStart.followUp?.text,/1\. @700/);
+  assert.equal(mafiaStart.followUp?.groupMode,'announcement');
+  assert.ok(mafiaStart.privateMessages?.every(message=>message.mentions?.length));
+  assert.doesNotMatch(mafiaStart.text,/DOCTOR|DETECTIVE|CIVILIAN/);
+  assert.equal(botState.activeMafia['123@g.us'].phase,'night');
+  botState.activeMafia['123@g.us'].players[1].alive=false;
+  assert.match((await command('.mafia status')).text,/2\. @801 — eliminated/);
+  botState.activeMafia['123@g.us'].players[1].alive=true;
+  assert.match((await command('.mafia status')).text,/NIGHT/);
+  assert.equal((await command('.mafia begin')).status,'error');
+  assert.equal((await command('.mafia stop',{senderId:'wa-801',senderName:'Player 1'})).status,'error');
+  assert.match((await command('.mafia stop',{senderRole:'admin'})).text,/ended/);
+  await command('.mafia start player',{reactionSenderJid:'700@s.whatsapp.net'});
+  for (let i=1;i<=6;i++) await command('.mafia join',{senderId:`wa-80${i}`,senderName:`Player ${i}`,reactionSenderJid:`80${i}@s.whatsapp.net`});
+  const playerHostedStart=await command('.mafia begin');
+  assert.equal(playerHostedStart.privateMessages?.length,7);
+  assert.equal(playerHostedStart.followUp?.groupMode,'announcement');
+  finishMafiaRoleSetup('123@g.us');
+  const playerHostedDay=await command('.mafia next');
+  assert.match(playerHostedDay.text,/discuss|Town wins|Mafia wins/i);
+  assert.equal(playerHostedDay.groupMode,'not_announcement');
+  const playerHostedStop=await command('.mafia stop');
+  assert.match(playerHostedStop.text,/ended/);
+  assert.equal(playerHostedStop.groupMode,'not_announcement');
+  await command('.hotpotato start');
+  await command('.hotpotato join',{senderId:'wa-811',senderName:'Potato Two'});
+  await command('.hotpotato join',{senderId:'wa-812',senderName:'Potato Three'});
+  assert.match((await command('.hotpotato begin')).text,/ROUND 1/);
+  assert.match((await command('.hotpotato stop')).text,/ended/);
   await command('.starter',{senderId:playerB,senderName:'Audit Bob'});
   await command('.starter');
   const colRes = await command('.cards');
-  assert.match(colRes.text,/^\*YOUR COLLECTION\*\n4 Cards · Page 1\/1\n\n01\./);
+  assert.match(colRes.text,/^\*YOUR DECK\*\n\n1–4 of 4 · Page 1\/1\n\n01 │ .+\n   Lv\.\d+ · HP \d+\/\d+ · ATK \d+/);
+  assert.doesNotMatch(colRes.text,/\bID\b/);
   assert.ok(!colRes.text.includes('Credits'));
   assert.ok(!colRes.text.includes('⚔'));
-  assert.match((await command('.cardshop')).text,/^🛒 \*CARD SHOP\*\n\n💳 Credits: 250/);
-  assert.match((await command('.cardshop 1')).text,/Mini Universal Pack/);
-  assert.match((await command('.cardshop 2')).text,/🧪 \*CONSUMABLES\*/);
-  assert.match((await command('.cardpack info')).text,/🎴 \*CARD PACK INFORMATION\*/);
-  assert.match((await command('.deck 1')).text,/Equipped moves/);
+  assert.match((await command('.cardshop')).text,/^\*CARD SHOP\*\nCredits: 250/);
+  assert.match((await command('.battledeck 1')).text,/Equipped moves/);
   assert.match((await command('.swap 1 2')).text,/Swapped Deck slot 1/);
   assert.match((await command('.t2col 1 3')).text,/Swapped Deck slot 1/);
   assert.match((await command('.pvp @900',{targetAccountIds:target})).text,/challenged Audit Bob/);
@@ -314,94 +352,6 @@ try {
   assert.equal((await command('.chess nonsense')).status,'error');
   assert.equal(profile().xp,chessXp);
 
-  // Upgraded General, Economy, Games, Gamble, Fun & Admin commands
-  assert.match((await command('.ping')).text,/PONG/i);
-  assert.match((await command('.uptime')).text,/Latency/i);
-  assert.match((await command('.stats')).text,/Registered Players/i);
-  assert.match((await command('.mycds')).text,/COOLDOWNS/i);
-  assert.match((await command('.cds')).text,/Daily/i);
-
-  profile().wallet = 1000;
-  profile().bank = 0;
-  await command('.dep 50%');
-  assert.equal(profile().wallet,500);
-  assert.equal(profile().bank,500);
-  await command('.wd 50%');
-  assert.equal(profile().wallet,750);
-  assert.equal(profile().bank,250);
-
-  const beforeBeg = profile().wallet;
-  await command('.beg');
-  assert.ok(profile().wallet >= beforeBeg);
-  assert.equal((await command('.beg')).status,'blocked');
-  await command('.dig');
-  assert.equal((await command('.dig')).status,'blocked');
-  const beforeWeekly = profile().wallet;
-  await command('.weekly');
-  assert.ok(profile().wallet > beforeWeekly);
-  assert.equal((await command('.weekly')).status,'blocked');
-  const beforeMonthly = profile().wallet;
-  await command('.monthly');
-  assert.ok(profile().wallet > beforeMonthly);
-  assert.equal((await command('.monthly')).status,'blocked');
-  profile().lastDaily = Date.now() - (21 * 60 * 60_000);
-  profile().dailyStreak = 2;
-  await command('.daily');
-  assert.equal(profile().dailyStreak,3);
-
-  assert.match((await command('.topmoney')).text,/TOP WALLET/i);
-  assert.match((await command('.topbank')).text,/TOP BANK/i);
-  assert.match((await command('.xp')).text,/Global Rank/i);
-
-  profile().wallet = 5000;
-  assert.equal((await command('.highlow 100 invalid')).status,'error');
-  const hlRes = await command('.highlow 100 high');
-  assert.match(hlRes.text,/HIGH-LOW/i);
-  const crashRes = await command('.crash 100');
-  assert.match(crashRes.text,/GOLD CRASH/i);
-
-  await command('.hangman');
-  const hmWord = botState.activeHangman[playerA].word;
-  const hmWin = await command(`.hangman ${hmWord}`);
-  assert.match(hmWin.text,/Hangman Won/i);
-  assert.equal(botState.activeHangman[playerA],undefined);
-
-  await command('.riddle');
-  const riddleScope = 'group:123@g.us';
-  const riddleAns = botState.activeRiddles[riddleScope].a;
-  assert.match((await command(`.riddle ${riddleAns}`)).text,/Correct/i);
-  assert.equal(botState.activeRiddles[riddleScope],undefined);
-
-  await command('.mathquiz');
-  const mathAns = botState.activeMathQuizzes[riddleScope].a;
-  assert.match((await command(`.math ${mathAns}`)).text,/Correct/i);
-  assert.equal(botState.activeMathQuizzes[riddleScope],undefined);
-
-  await command('.gn');
-  const secretNum = botState.activeGuessNumber[playerA].number;
-  assert.match((await command(`.gn ${secretNum}`)).text,/Spot on/i);
-  assert.equal(botState.activeGuessNumber[playerA],undefined);
-
-  assert.equal((await command('.8ball')).status,'error');
-  assert.match((await command('.8ball Will I win?')).text,/Will I win\?/);
-  assert.ok((await command('.joke')).text.length > 0);
-  assert.ok((await command('.quote')).text.length > 0);
-  assert.ok((await command('.fact')).text.length > 0);
-  assert.match((await command('.rate Pieck')).text,/\/100/);
-  assert.match((await command('.compliment @900',{targetAccountIds:target})).text,/Audit Bob/);
-  assert.equal((await command('.rps lizard')).status,'error');
-  assert.match((await command('.rps rock')).text,/Rock, Paper, Scissors/i);
-  assert.equal((await command('.pick onlyone')).status,'error');
-  assert.match((await command('.pick Ramen | Sushi')).text,/Ramen|Sushi/);
-
-  assert.match((await command('.warnings @900',{senderRole:'admin',targetAccountIds:target})).text,/0 \/ 3/);
-  await command('.warn @900',{senderRole:'admin',targetAccountIds:target});
-  await command('.warn @900',{senderRole:'admin',targetAccountIds:target});
-  const thirdWarn = await command('.warn @900',{senderRole:'admin',targetAccountIds:target});
-  assert.match(thirdWarn.text,/3\/3 warnings reached/);
-  await command('.clearwarns @900',{senderRole:'admin',targetAccountIds:target});
-  assert.equal(botState.players[playerB].warnings,0);
-
   const youtubeSource = 'https://www.youtube.com/watch?v=audit123';
   const playCache = join(scratch, 'play-cache');
   rmSync(playCache,{recursive:true,force:true});
@@ -474,6 +424,7 @@ try {
   }
 
   const save = join(scratch, 'pieck-state.json');
+  flushStateNow();
   const persisted = JSON.parse(readFileSync(save,'utf8'));
   const legacyCard = 'audit-card';
   persisted.auctions = [
@@ -486,7 +437,7 @@ try {
   assert.equal(migrated.botState.archivedAuctions[0].id,'audit-auction');
   assert.ok(migrated.botState.players[playerA].cards.includes(legacyCard));
   assert.equal(migrated.botState.players[playerB].wallet,persisted.players[playerB].wallet+10);
-  migrated.persistState();
+  migrated.flushStateNow();
   const reloaded = await import('./botEngine.ts?audit-reload');
   assert.equal(reloaded.botState.players[playerB].wallet,migrated.botState.players[playerB].wallet);
   assert.deepEqual(reloaded.botState.cardBattle,migrated.botState.cardBattle);

@@ -1,10 +1,10 @@
 import crypto from 'node:crypto';
 import { autoResumeBaileysIfSaved, pauseBaileysForStandby } from './baileysManager.ts';
-import { restoreCloudState } from './botEngine.ts';
+import { restoreCloudState, flushStateNow } from './botEngine.ts';
 import { cloudEnabled, flushBotSnapshot, readCloud, writeCloud } from './supabaseStore.ts';
 
 const CONTROL_KEY = 'runtime-control-v1';
-const POLL_MS = Math.max(3000, Number(process.env.INSTANCE_POLL_MS) || 15000);
+const POLL_MS = Math.max(3000, Number(process.env.INSTANCE_POLL_MS) || 5000);
 const instanceId = process.env.INSTANCE_ID?.trim() || 'primary';
 const instanceLabel = process.env.INSTANCE_LABEL?.trim() || instanceId;
 const peerInstanceId = process.env.PEER_INSTANCE_ID?.trim() || '';
@@ -72,6 +72,7 @@ function setConnectionForRecord(next: ControlRecord): Promise<void> {
       // Supabase before the replacement instance reloads it.
       if (connectionMode === 'active') {
         await new Promise(resolve => setTimeout(resolve, 1000));
+        flushStateNow();
         await flushBotSnapshot();
       }
       connectionMode = 'standby';

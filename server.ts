@@ -1,9 +1,7 @@
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import 'dotenv/config';
 import JSZip from 'jszip';
 import { cloudEnabled, flushBotSnapshot } from './server/supabaseStore.ts';
@@ -19,6 +17,7 @@ import {
   generateBaileysBotCode,
   handleIncomingMessage,
   persistState,
+  flushStateNow,
   restoreCloudState,
   warmUpYtDlp,
 } from './server/botEngine.ts';
@@ -112,42 +111,7 @@ async function startServer() {
   if (cloudEnabled && !adminPassword) throw new Error('ADMIN_PASSWORD is required with cloud storage');
   await restoreCloudState();
   const app = express();
-  app.disable('x-powered-by');
   const port = Number(process.env.PORT) || 3000;
-
-  // Lightweight gzip compression for JSON/HTML/text responses to save Render bandwidth
-  app.use((req, res, next) => {
-    const accept = String(req.headers['accept-encoding'] || '');
-    if (!/\bgzip\b/i.test(accept)) return next();
-    const origSend = res.send.bind(res);
-    res.send = ((body?: unknown) => {
-      if (res.headersSent || res.getHeader('Content-Encoding')) return origSend(body as any);
-      let buf: Buffer | null = null;
-      let contentType = String(res.getHeader('Content-Type') || '');
-      if (Buffer.isBuffer(body)) {
-        buf = body;
-      } else if (typeof body === 'string') {
-        buf = Buffer.from(body);
-        if (!contentType) contentType = 'text/html; charset=utf-8';
-      } else if (body !== undefined && body !== null && typeof body === 'object') {
-        buf = Buffer.from(JSON.stringify(body));
-        if (!contentType) res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        contentType = 'application/json';
-      }
-      const compressible = /json|text\/|javascript|xml|svg/i.test(contentType);
-      if (buf && compressible && buf.length >= 1024) {
-        const gz = zlib.gzipSync(buf, { level: 6 });
-        if (gz.length < buf.length) {
-          res.setHeader('Content-Encoding', 'gzip');
-          res.setHeader('Vary', 'Accept-Encoding');
-          res.removeHeader('Content-Length');
-          return origSend(gz as any);
-        }
-      }
-      return origSend(body as any);
-    }) as typeof res.send;
-    next();
-  });
 
   app.use(
     express.json({
@@ -197,7 +161,7 @@ async function startServer() {
     if (validSession(parseCookies(req.headers.cookie)[cookieName])) return next();
     res.status(401).json({ error: 'Authentication required.' });
   });
-  const shutdown = () => { void flushBotSnapshot().finally(() => process.exit(0)); };
+  const shutdown = () => { flushStateNow(); void flushBotSnapshot().finally(() => process.exit(0)); };
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
   // ── HEALTH & STATE API ──
@@ -485,9 +449,7 @@ async function startServer() {
       const { imageBuffer, followUp, ...rest } = payload;
       const out: Record<string, unknown> = { ...rest };
       if (!out.imageUrl && imageBuffer) {
-        const raw = Buffer.from(imageBuffer);
-        const mime = raw[0] === 0xff && raw[1] === 0xd8 ? 'image/jpeg' : 'image/png';
-        out.imageUrl = `data:${mime};base64,${raw.toString('base64')}`;
+        out.imageUrl = `data:image/png;base64,${Buffer.from(imageBuffer).toString('base64')}`;
       }
       if (followUp) {
         out.followUp = toPublicReply(followUp);
@@ -615,38 +577,9 @@ async function startServer() {
     });
   });
 
-  app.get('/api/download-zip', async (_req: Request, res: Response) => {
-    const assetZip = path.join(ASSET_DIR, 'the-new-world-pieck-bot.zip');
-    if (fs.existsSync(assetZip)) {
-      res.download(assetZip, 'the-new-world-pieck-bot.zip');
-      return;
-    }
-    try {
-      const root = process.cwd();
-      const tmpZip = path.join(os.tmpdir(), 'the-new-world-pieck-bot.zip');
-      const excludeDirs = new Set(['node_modules', 'dist', 'build', '.git', 'bin', 'coverage', '.aistudio', 'baileys_auth_info', 'auth_info_baileys', 'play-cache']);
-      const excludeFiles = new Set(['preview.png', '.DS_Store', 'bun.lock']);
-      const zip = new JSZip();
-      const walk = (dir: string, rel = '') => {
-        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-          const relPath = rel ? `${rel}/${entry.name}` : entry.name;
-          const fullPath = path.join(dir, entry.name);
-          if (entry.isDirectory()) {
-            if (!excludeDirs.has(entry.name)) walk(fullPath, relPath);
-          } else if (entry.isFile()) {
-            if (excludeFiles.has(entry.name) || entry.name.endsWith('.zip') || entry.name.endsWith('.log')) continue;
-            if (entry.name.startsWith('.env') && entry.name !== '.env.example') continue;
-            zip.file(relPath, fs.readFileSync(fullPath));
-          }
-        }
-      };
-      walk(root);
-      const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } });
-      fs.writeFileSync(tmpZip, buf);
-      res.download(tmpZip, 'the-new-world-pieck-bot.zip');
-    } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to build project archive.' });
-    }
+  app.get('/api/download-zip', (_req: Request, res: Response) => {
+    const zipPath = path.join(ASSET_DIR, 'the-new-world-pieck-bot.zip');
+    res.download(zipPath, 'the-new-world-pieck-bot.zip');
   });
 
   app.get('/api/cards/download-zip', async (req: Request, res: Response) => {
@@ -801,13 +734,7 @@ async function startServer() {
   });
 
   // ── BOT ARTWORK & LINK-PREVIEW PAGE ──
-  app.use('/assets', (req, res, next) => {
-    if (req.path.toLowerCase().endsWith('.zip')) {
-      res.status(404).end();
-      return;
-    }
-    next();
-  }, express.static(ASSET_DIR, { maxAge: '1d', etag: true }));
+  app.use('/assets', express.static(ASSET_DIR, { maxAge: 0 }));
   app.get('/pieck', (req: Request, res: Response) => {
     const appUrl = process.env.APP_URL?.trim().replace(/\/+$/, '');
     const base = appUrl && /^https?:\/\//i.test(appUrl) ? appUrl : `${req.protocol}://${req.get('host')}`;
@@ -854,10 +781,8 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use('/assets', express.static(path.join(distDir, 'assets'), { maxAge: '7d', immutable: true }));
-    app.use(express.static(distDir, { maxAge: '1h', etag: true }));
+    app.use(express.static(distDir));
     app.get('*', (_req: Request, res: Response) => {
-      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

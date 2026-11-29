@@ -542,5 +542,5 @@ export async function renderProfileCardBuffer(player: PlayerProfile): Promise<Bu
   ctx.fillText(xpLabel, CENTER_X, (barTop + barBottom) / 2 + 1);
   ctx.restore();
 
-  return canvas.toBuffer('image/jpeg', 78);
+  return canvas.toBuffer('image/jpeg', 90);
 }

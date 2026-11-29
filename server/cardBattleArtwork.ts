@@ -4,10 +4,10 @@ export type CardArtwork = { imageUrl: string; pageUrl: string };
 
 const require = createRequire(import.meta.url);
 const maxBytes = 2 * 1024 * 1024;
-export const CARD_ART_WIDTH = 520;
+export const CARD_ART_WIDTH = 450;
 export const CARD_ART_HEIGHT = 650;
 
-/** Fit every card into a 4:5 portrait frame so WhatsApp renders the entire card above the caption without cropping. */
+/** Put every card on one portrait canvas without cutting off any artwork. */
 export async function normalizeCardArtwork(imageData: Buffer): Promise<Buffer | undefined> {
   try {
     const sharp = require('sharp');
@@ -19,7 +19,7 @@ export async function normalizeCardArtwork(imageData: Buffer): Promise<Buffer | 
         position: 'centre',
         background: { r: 10, g: 12, b: 20, alpha: 1 },
       })
-      .jpeg({ quality: 78 })
+      .jpeg({ quality: 90, chromaSubsampling: '4:4:4' })
       .toBuffer();
   } catch {
     try {
@@ -34,7 +34,7 @@ export async function normalizeCardArtwork(imageData: Buffer): Promise<Buffer | 
       const width = Math.max(1, Math.round(image.width * scale));
       const height = Math.max(1, Math.round(image.height * scale));
       context.drawImage(image, Math.round((CARD_ART_WIDTH - width) / 2), Math.round((CARD_ART_HEIGHT - height) / 2), width, height);
-      return canvas.toBuffer('image/jpeg', 78);
+      return canvas.toBuffer('image/jpeg');
     } catch {
       return undefined;
     }

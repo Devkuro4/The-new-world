@@ -69,11 +69,10 @@ export const DeployWebhookPanel: React.FC<DeployWebhookPanelProps> = ({
     setBaileys(initialBaileys);
   }, [initialBaileys]);
 
-  // Poll Baileys connection state while pairing or connecting (paused when tab hidden)
+  // Poll Baileys connection state while pairing or connecting
   useEffect(() => {
     if (baileys.status !== 'pairing' && baileys.status !== 'connecting') return;
-    const poll = async () => {
-      if (document.hidden) return;
+    const timer = setInterval(async () => {
       try {
         const res = await fetch('/api/baileys/status');
         if (res.ok) {
@@ -83,14 +82,8 @@ export const DeployWebhookPanel: React.FC<DeployWebhookPanelProps> = ({
       } catch {
         // ignore transient poll error
       }
-    };
-    const timer = setInterval(() => { void poll(); }, 4000);
-    const onVisible = () => { if (!document.hidden) void poll(); };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
+    }, 2500);
+    return () => clearInterval(timer);
   }, [baileys.status]);
 
   useEffect(() => {

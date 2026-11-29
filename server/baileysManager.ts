@@ -1,5 +1,5 @@
 import { loadCardArtwork } from './cardBattleArtwork.ts';
-import { userJid, identityJids, accountIds, selectTarget } from './whatsappIdentity.ts';
+import { userJid, identityJids, accountIds, selectTarget, rememberIdentity, knownIdentity, normalizeMentions } from './whatsappIdentity.ts';
 import { mentionsName, reactionVideo } from './animeReactions.ts';
 import { cloudEnabled } from './supabaseStore.ts';
 import { useCloudAuthState, clearCloudSession, inspectCloudSession, hasCloudSession } from './cloudAuth.ts';
@@ -18,8 +18,8 @@ import makeWASocket, {
   type WASocket,
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
-import { botState, handleIncomingMessage, aiReplyThreads, tickCardBattle, findCommand, takeAfkReturn } from './botEngine.ts';
-import { getThumbBufferByKey, resolveLocalAsset } from './assets.ts';
+import { botState, handleIncomingMessage, aiReplyThreads, tickCardBattle, tickGroupGames, findCommand, takeAfkReturn, markMafiaReopen, clearMafiaReopen, gameClock, deferGameClock, finishMafiaRoleSetup } from './botEngine.ts';
+import { getCommandImageBuffer, resolveLocalAsset } from './assets.ts';
 import type { BotReplyPayload, CommandRole } from '../src/shared/botSchema.ts';
 
 export type BaileysConnectionStatus = 'disconnected' | 'connecting' | 'pairing' | 'connected' | 'error';
@@ -91,6 +91,38 @@ cardBattleTimer.unref();
 const sentMessageIds = new Set<string>();
 const groupMetadataCache = new Map<string, { meta: GroupMetadata; fetchedAt: number }>();
 const recentMessages = new Map<string, number[]>();
+const groupMetaPending = new Map<string, Promise<GroupMetadata | null>>();
+const gameNoticeQueues = new Map<string, Promise<void>>();
+function cacheMetadata(group: string, meta: GroupMetadata): void {
+  groupMetadataCache.set(group, {meta, fetchedAt: Date.now()});
+  for (const member of meta.participants) rememberIdentity(identityJids(member.id, undefined, [member]));
+}
+function enqueueGameNotice(group: string, run: () => Promise<void>): Promise<void> {
+  const next = (gameNoticeQueues.get(group) || Promise.resolve()).catch(() => {}).then(run);
+  gameNoticeQueues.set(group, next);
+  return next.finally(() => { if (gameNoticeQueues.get(group) === next) gameNoticeQueues.delete(group); });
+}
+let lastReopenRetry = 0;
+const gameTimer = setInterval(() => {
+  const sock = activeSock;
+  if (!sock || status !== 'connected') return;
+  for (const {group, reply} of tickGroupGames()) {
+    if (!group.endsWith('@g.us')) continue;
+    const arm = deferGameClock(group, reply.handler === 'Mafia' ? 'Mafia' : 'Hot Potato');
+    void enqueueGameNotice(group, async () => { try { if (activeSock === sock) await sendBotReply(sock, group, undefined, reply); } finally { arm(); } }).catch(error => console.warn('[Games] Timed notice failed:', error));
+  }
+  if (Date.now() - lastReopenRetry >= 30_000) {
+    lastReopenRetry = Date.now();
+    for (const group of Object.keys(botState.pendingMafiaReopen)) {
+      if (!group.endsWith('@g.us') || gameNoticeQueues.has(group) || botState.activeMafia[group]?.phase === 'night') continue;
+      void enqueueGameNotice(group, async () => {
+        if (activeSock !== sock || botState.activeMafia[group]?.phase === 'night') return;
+        await applyGameGroupMode(sock, group, 'not_announcement', true);
+      }).catch(error => console.warn('[Mafia] Reopen retry failed:', error));
+    }
+  }
+}, 250);
+gameTimer.unref();
 
 function trackSentId(id?: string | null): void {
   if (!id) return;
@@ -295,28 +327,21 @@ function extractTargetJids(msg: WAMessage): string[] {
 }
 
 async function getGroupMeta(sock: WASocket, groupJid: string): Promise<GroupMetadata | null> {
-  const now = Date.now();
   const cached = groupMetadataCache.get(groupJid);
-  if (cached && now - cached.fetchedAt < 60_000) {
+  if (cached && Date.now() - cached.fetchedAt < 60_000) {
     return cached.meta;
   }
-  try {
-    const meta = await sock.groupMetadata(groupJid);
-    groupMetadataCache.set(groupJid, { meta, fetchedAt: now });
-    if (groupMetadataCache.size > 50) {
-      for (const [k, v] of groupMetadataCache) {
-        if (now - v.fetchedAt > 10 * 60_000) groupMetadataCache.delete(k);
-      }
-    }
-    return meta;
-  } catch {
-    return null;
-  }
+  const pending = groupMetaPending.get(groupJid);
+  if (pending) return pending;
+  const request = sock.groupMetadata(groupJid).then(meta => { cacheMetadata(groupJid, meta); return meta; }).catch(() => null).finally(() => groupMetaPending.delete(groupJid));
+  groupMetaPending.set(groupJid, request);
+  return request;
 }
 
 async function refreshGroupsList(sock: WASocket): Promise<BaileysGroupSummary[]> {
   try {
     const all = await sock.groupFetchAllParticipating();
+    for (const meta of Object.values(all)) cacheMetadata(meta.id, meta);
     const myNumber = sock.user?.id ? normalizeJidToNumber(sock.user.id) : '';
     const summaries: BaileysGroupSummary[] = Object.values(all).map((g) => {
       const me = g.participants.find((pt) => normalizeJidToNumber(pt.id) === myNumber);
@@ -339,7 +364,7 @@ async function refreshGroupsList(sock: WASocket): Promise<BaileysGroupSummary[]>
 async function sendMediaFile(
   sock: WASocket,
   remoteJid: string,
-  quoted: WAMessage,
+  quoted: WAMessage | undefined,
   kind: 'audio' | 'video',
   filePath: string
 ): Promise<void> {
@@ -360,17 +385,53 @@ async function sendMediaFile(
   }
 }
 
+async function applyGameGroupMode(sock: WASocket, group: string, mode: 'announcement' | 'not_announcement', quiet = false): Promise<boolean> {
+  if (!group.endsWith('@g.us')) return false;
+  if (mode === 'not_announcement') markMafiaReopen(group);
+  try {
+    await sock.groupSettingUpdate(group, mode);
+    const cached = groupMetadataCache.get(group);
+    if (cached) cached.meta.announce = mode === 'announcement';
+    if (mode === 'not_announcement') clearMafiaReopen(group);
+    return true;
+  } catch (error) {
+    console.warn('[Mafia] Group mode update failed:', error);
+    if (mode === 'not_announcement') {
+      try { await sock.groupSettingUpdate(group, mode); clearMafiaReopen(group); return true; } catch {}
+    }
+    if (quiet) return false;
+    try { const warning = await sock.sendMessage(group, {text: '⚠️ Pieck could not change group permissions. A WhatsApp group admin must manually ' + (mode === 'announcement' ? 'close' : 'reopen') + ' the chat.'}); trackSentId(warning?.key?.id); } catch {}
+    return false;
+  }
+}
 export async function sendBotReply(
   sock: WASocket,
   remoteJid: string,
-  quoted: WAMessage,
+  quoted: WAMessage | undefined,
   reply: BotReplyPayload,
   mentions?: string[],
   onTextSent?: (id: string) => void
 ): Promise<void> {
   mentions = [...new Set([...(mentions || []), ...(reply.mentions || [])])];
+  const setupGame = reply.privateMessages?.length && reply.handler === 'Mafia' ? botState.activeMafia[remoteJid] : undefined;
+  if (reply.privateMessages?.length && reply.handler === 'Mafia' && !setupGame) return;
+  const normalized = normalizeMentions(reply.text, mentions);
+  mentions = normalized.mentions;
+  reply = { ...reply, text: normalized.text, imageCaption: reply.imageCaption ? normalizeMentions(reply.imageCaption, [...(reply.mentions || []), ...mentions]).text : undefined };
+  if (reply.groupMode && remoteJid.endsWith('@g.us')) {
+    if (reply.handler === 'Mafia' && reply.groupMode === 'announcement' && botState.activeMafia[remoteJid]?.phase !== 'night') return;
+    const applied = await applyGameGroupMode(sock, remoteJid, reply.groupMode);
+    if (!applied && reply.handler === 'Mafia' && reply.groupMode === 'announcement') {
+      delete botState.activeMafia[remoteJid]; markMafiaReopen(remoteJid);
+      await applyGameGroupMode(sock, remoteJid, 'not_announcement', true);
+      const sent = await sock.sendMessage(remoteJid, {text: 'Mafia ended because Pieck could not close the group. Make Pieck a group admin before starting again.'});
+      trackSentId(sent?.key?.id); return;
+    }
+  }
   if (reply.reactionTag) {
-    const reactionMentions = [...new Set(reply.reactionMentions || [])];
+    const reaction = normalizeMentions(reply.text, reply.reactionMentions || []);
+    const reactionMentions = reaction.mentions;
+    reply.text = reaction.text;
     try {
       const video = await reactionVideo(reply.reactionTag);
       const sent = await sock.sendMessage(remoteJid, { video, gifPlayback: true, caption: reply.text, mentions: reactionMentions }, { quoted });
@@ -385,10 +446,7 @@ export async function sendBotReply(
   let finalText = reply.text;
   if (reply.buttons && reply.buttons.length > 0 && !finalText.includes('▎↳')) {
     const quickLines = reply.buttons.map((b) => `${b.command} (${b.label})`).join(' · ');
-    const withButtons = `${finalText}\n▎\n▎↳ ${quickLines}`;
-    if (!reply.hideText || withButtons.length <= 1024) {
-      finalText = withButtons;
-    }
+    finalText = `${finalText}\n▎\n▎↳ ${quickLines}`;
   }
 
   let imageSent = false;
@@ -471,19 +529,20 @@ export async function sendBotReply(
     // Commands without their own image send their matched anime artwork + caption in ONE native WhatsApp message
     // (disable with COMMAND_IMAGES=off or LINK_THUMBNAILS=off). No externalAdReply is used so WhatsApp never drops replies.
     const thumbsEnabled =
-      process.env.COMMAND_IMAGES?.trim().toLowerCase() !== 'off' &&
+      process.env.COMMAND_IMAGES?.trim().toLowerCase() === 'on' &&
       process.env.LINK_THUMBNAILS?.trim().toLowerCase() !== 'off';
     const canAttachCommandImage =
       thumbsEnabled &&
       !imageSent &&
       !hasExplicitImage &&
       Boolean(reply.thumbnail) &&
+      reply.thumbnail?.category !== 'Games' &&
       reply.status !== 'blocked' &&
       reply.status !== 'error' &&
       !(mentions && mentions.length > 0) &&
       finalText.length <= 1024;
 
-    const cmdImageBuf = canAttachCommandImage ? getThumbBufferByKey(reply.thumbnail?.thumbKey) : null;
+    const cmdImageBuf = canAttachCommandImage ? getCommandImageBuffer(reply.thumbnail?.thumbKey) : null;
     if (cmdImageBuf) {
       try {
         const imgMsg = await sock.sendMessage(
@@ -568,8 +627,39 @@ export async function sendBotReply(
     }
   }
 
+  // Deliver roles concurrently, then announce Night in its own message.
+  if (setupGame && botState.activeMafia[remoteJid] !== setupGame) return;
+  const roleResults = await Promise.allSettled((reply.privateMessages || []).filter(notice => notice.jid).map(async notice => {
+    const content = normalizeMentions(notice.text.slice(0, 4096), notice.mentions);
+    const sent = await sock.sendMessage(notice.jid, content);
+    trackSentId(sent?.key?.id);
+  }));
+  if (setupGame && botState.activeMafia[remoteJid] !== setupGame) return;
+  if (roleResults.some(result => result.status === 'rejected') && reply.handler === 'Mafia' && remoteJid.endsWith('@g.us')) {
+    delete botState.activeMafia[remoteJid];
+    markMafiaReopen(remoteJid);
+    await applyGameGroupMode(sock, remoteJid, 'not_announcement');
+    const warning = await sock.sendMessage(remoteJid, {text: '⚠️ Mafia ended because some secret roles could not be delivered. Start a new game when everyone can receive DMs.'});
+    trackSentId(warning?.key?.id);
+    return;
+  }
+  for (const notice of reply.groupMessages || []) {
+    if (!notice.jid) continue;
+    try {
+      const arm = notice.groupMode === 'not_announcement' && botState.activeMafia[notice.jid]?.phase === 'day' ? deferGameClock(notice.jid, 'Mafia') : () => {};
+      await enqueueGameNotice(notice.jid, async () => {
+        try {
+          if (notice.groupMode) await applyGameGroupMode(sock, notice.jid, notice.groupMode);
+          const sent = await sock.sendMessage(notice.jid, normalizeMentions(notice.text.slice(0, 4096), notice.mentions));
+          trackSentId(sent?.key?.id);
+        } finally { arm(); }
+      });
+    } catch (error) { console.warn('[Baileys] group game notice failed:', error); }
+  }
+
   if (reply.followUp) {
-    await sendBotReply(sock, remoteJid, quoted, reply.followUp, mentions, onTextSent);
+    await sendBotReply(sock, remoteJid, quoted, reply.followUp, undefined, onTextSent);
+    if (setupGame && botState.activeMafia[remoteJid] === setupGame) finishMafiaRoleSetup(remoteJid);
   }
 }
 
@@ -615,6 +705,7 @@ async function handleBaileysGroupCommandSideEffects(
       // fall back to cached participants
     }
     const botNums = jidNumbers(sock.user?.id, sock.user?.lid);
+    for (const member of members) rememberIdentity(identityJids(member.id, undefined, [member]));
     const targets = members.filter((participant) => !sharesNumber(participantNumbers(participant), botNums));
     if (targets.length === 0) {
       return { error: 'Could not read the group member list. Try again in a few seconds.' };
@@ -715,8 +806,7 @@ async function startSocket(): Promise<WASocket> {
     browser: Browsers.ubuntu('Chrome'),
     markOnlineOnConnect: true,
     generateHighQualityLinkPreview: false,
-    syncFullHistory: false,
-    shouldSyncHistoryMessage: () => false,
+    cachedGroupMetadata: async jid => groupMetadataCache.get(jid)?.meta,
   });
 
   activeSock = sock;
@@ -773,9 +863,11 @@ async function startSocket(): Promise<WASocket> {
     }
   });
 
+  sock.ev.on('groups.update', updates => { for (const update of updates) { if (update.id) groupMetadataCache.delete(update.id); } });
   sock.ev.on('group-participants.update', async (ev) => {
     if (activeSock !== sock) return;
     try {
+      groupMetadataCache.delete(ev.id);
       const meta = await getGroupMeta(sock, ev.id);
       const groupName = meta?.subject || botState.groupSettings.groupName;
       for (const participant of ev.participants) {
@@ -785,13 +877,13 @@ async function startSocket(): Promise<WASocket> {
           const text = botState.groupSettings.welcomeMessage
             .replace(/\{group\}/g, groupName)
             .replace(/@?\{user\}/g, tag);
-          const sent = await sock.sendMessage(ev.id, { text, mentions: [participantJid] });
+          const sent = await sock.sendMessage(ev.id, normalizeMentions(text, [participantJid]));
           trackSentId(sent?.key?.id);
         } else if (ev.action === 'remove' && botState.groupSettings.leaveEnabled) {
           const text = botState.groupSettings.leaveMessage
             .replace(/\{group\}/g, groupName)
             .replace(/@?\{user\}/g, tag);
-          const sent = await sock.sendMessage(ev.id, { text, mentions: [participantJid] });
+          const sent = await sock.sendMessage(ev.id, normalizeMentions(text, [participantJid]));
           trackSentId(sent?.key?.id);
         }
       }
@@ -804,34 +896,40 @@ async function startSocket(): Promise<WASocket> {
     if (activeSock !== sock || upsert.type !== 'notify') return;
     const prefix = botState.config.prefix || '.';
 
-    for (const msg of upsert.messages) {
+    await Promise.all(upsert.messages.map(async msg => {
       try {
-        if (!msg.message) continue;
-        if (msg.key.id && sentMessageIds.has(msg.key.id)) continue;
+        if (!msg.message) return;
+        if (msg.key.id && sentMessageIds.has(msg.key.id)) return;
 
         const remoteJid = msg.key.remoteJid || '';
-        if (!remoteJid || remoteJid === 'status@broadcast' || remoteJid.endsWith('@newsletter')) continue;
+        if (!remoteJid || remoteJid === 'status@broadcast' || remoteJid.endsWith('@newsletter')) return;
 
         const rawText = extractMessageText(msg);
-        if (!rawText) continue;
+        if (!rawText) return;
         const isGroup = remoteJid.endsWith('@g.us');
-        if (!isGroup) continue;
+        const isMafiaDm = !isGroup && rawText.toLowerCase().startsWith(`${prefix}mafia`);
+        if (!isGroup && !isMafiaDm) return;
 
         const isCommand = rawText.startsWith(prefix);
-        if (msg.key.fromMe && !isCommand) continue;
+        if (msg.key.fromMe && !isCommand) return;
         const taggedOrReplied = isBotTaggedOrReplied(sock, msg, rawText);
         const respondNormally = isCommand || taggedOrReplied || mentionsName(rawText, botState.config.botName);
-        if (!respondNormally && !Object.values(botState.players).some(player => player.afkReason)) continue;
+        if (!respondNormally && !Object.values(botState.players).some(player => player.afkReason)) return;
         const text = isCommand ? rawText : stripBotMention(sock, rawText);
 
-        const senderJid = userJid(msg.key.participant) ?? userJid(msg.key.participantAlt);
-        if (!senderJid) continue;
-        const meta = await getGroupMeta(sock, remoteJid);
+        const senderJid = userJid(msg.key.participant) ?? userJid(msg.key.participantAlt) ?? (!isGroup ? userJid(remoteJid) : undefined);
+        if (!senderJid) return;
+        const meta = isGroup ? await getGroupMeta(sock, remoteJid) : null;
         const participants = meta?.participants ?? [];
-        const senderJids = identityJids(senderJid, msg.key.participantAlt, participants);
+        const senderJids = identityJids(senderJid, isGroup ? msg.key.participantAlt : msg.key.remoteJidAlt, participants);
+        rememberIdentity(senderJids);
+        if (senderJids.length === 1 && senderJid.endsWith('@lid') && !(isGroup ? msg.key.participantAlt : msg.key.remoteJidAlt)) {
+          const known = knownIdentity(senderJid);
+          if (known.length > 1) senderJids.push(known[1]);
+        }
         const senderIds = msg.key.fromMe ? ['owner-kuro'] : accountIds(senderJids, botState.config.ownerNumber || '');
         const senderId = senderIds.find(id => Object.hasOwn(botState.players, id)) ?? senderIds[0];
-        const welcome = takeAfkReturn(senderId, rawText);
+        const welcome = isGroup ? takeAfkReturn(senderId, rawText) : undefined;
         if (welcome) {
           try {
             const sent = await sock.sendMessage(remoteJid, { text: welcome }, { quoted: msg });
@@ -840,7 +938,7 @@ async function startSocket(): Promise<WASocket> {
             console.warn('[Baileys] AFK return notice could not be sent:', error);
           }
         }
-        if (!respondNormally) continue;
+        if (!respondNormally) return;
         const senderNumber = normalizeJidToNumber(senderJid);
         const senderName = senderIds[0] === 'owner-kuro'
           ? botState.config.creatorName
@@ -858,23 +956,20 @@ async function startSocket(): Promise<WASocket> {
           senderRole = 'moderator';
         }
 
-        if (isGroup && senderRole === 'everyone' && botState.groupSettings.antism) {
+        const gameCommand = isCommand ? findCommand(text.slice(prefix.length).trim().split(/\s+/)[0])?.name : undefined;
+        const rapidGame = gameCommand === 'hotpotato' || gameCommand === 'mafia';
+        if (isGroup && senderRole === 'everyone' && botState.groupSettings.antism && !rapidGame) {
           const now = Date.now();
           const key = `${remoteJid}:${senderIds[0]}`;
           const times = (recentMessages.get(key) || []).filter((time) => now - time < 10_000);
           times.push(now);
           recentMessages.set(key, times);
-          if (recentMessages.size > 100) {
-            for (const [k, arr] of recentMessages) {
-              if (!arr.length || now - arr[arr.length - 1] > 30_000) recentMessages.delete(k);
-            }
-          }
           if (times.length > 6) {
             await sendBotReply(sock, remoteJid, msg, {
               text: `Slow down, @${senderNumber}. Anti-spam is active.`,
               handler: 'Anti-Spam',
             }, [senderJid]);
-            continue;
+            return;
           }
         }
 
@@ -894,7 +989,7 @@ async function startSocket(): Promise<WASocket> {
             text: `*Command failed*\n${effect.error}`,
             handler: 'Group Admin',
           });
-          continue;
+          return;
         }
 
         const cmdToken = isCommand ? text.slice(prefix.length).trim().split(/\s+/)[0]?.toLowerCase() : '';
@@ -925,9 +1020,9 @@ async function startSocket(): Promise<WASocket> {
           hasTargetMention: mentions.length > 0,
           senderName,
           senderRole,
-          chatMode: 'group' as const,
+          chatMode: isGroup ? 'group' as const : 'dm' as const,
           source: 'baileys' as const,
-          groupId: remoteJid,
+          groupId: isGroup ? remoteJid : undefined,
           messageId: msg.key.id || undefined,
           quotedMessageId: context?.stanzaId || undefined,
           quotedSenderId: context?.participant || undefined,
@@ -937,6 +1032,8 @@ async function startSocket(): Promise<WASocket> {
           reactionSenderJid: senderJid,
           reactionTargetJid: extractTargetJids(msg)[0],
         };
+        const kind = gameCommand === 'mafia' ? 'Mafia' : 'Hot Potato';
+        const beforeClock = rapidGame && isGroup ? gameClock(remoteJid, kind) : undefined;
         const reply = await handleIncomingMessage(incoming);
 
         let outgoing = reply;
@@ -953,15 +1050,19 @@ async function startSocket(): Promise<WASocket> {
                   .join('\n')}`,
           };
         }
-        await sendBotReply(sock, remoteJid, msg, outgoing, effect.mentions, id => {
+        const deliver = () => sendBotReply(sock, remoteJid, msg, outgoing, effect.mentions, id => {
           const key = aiReplyThreads.get(incoming);
           if (key) linkReply(incoming, incoming.senderId, key, id);
         });
+        if (rapidGame && isGroup) {
+          const arm = deferGameClock(remoteJid, kind, beforeClock);
+          await enqueueGameNotice(remoteJid, async () => { try { await deliver(); } finally { arm(); } });
+        } else await deliver();
       } catch (err) {
         lastError = err instanceof Error ? err.message : 'Message handler error';
         console.error('[Baileys] incoming message error:', err);
       }
-    }
+    }));
   });
 
   return sock;

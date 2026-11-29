@@ -172,8 +172,8 @@ export const EconomyCardsPanel: React.FC<EconomyCardsPanelProps> = ({
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
-                {['cb', 'starter', 'cards', 'ss', 'ci', 'deck', 'swap', 't2col', 'wild', 'claim', 'cardshop', 'cardpack'].map(command => (
-                  <button key={command} type="button" onClick={() => onRunInSimulator(config.prefix + (command === 'cardpack' ? 'cardpack info' : command))}
+                {['cb', 'starter', 'cards', 'ss', 'ci', 'deck', 'battledeck', 'swap', 't2col', 'wild', 'claim', 'cardshop'].map(command => (
+                  <button key={command} type="button" onClick={() => onRunInSimulator(config.prefix + command)}
                     className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm hover:bg-slate-50">
                     {config.prefix}{command}
                   </button>
@@ -267,13 +267,13 @@ export const EconomyCardsPanel: React.FC<EconomyCardsPanelProps> = ({
                   const cardBusy = downloadingKey === `card:${card.card_id}`;
                   const seriesBusy = downloadingKey === `card-series:${card.card_id}`;
                   return (
-                    <article key={card.card_id} className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
-                      <div className="aspect-[5/7] bg-slate-200">
+                    <article key={card.card_id} className="overflow-hidden rounded-xl bg-white transition-transform hover:-translate-y-0.5">
+                      <div className="aspect-[5/7] overflow-hidden rounded-xl bg-slate-100 shadow-sm">
                         <img
                           src={card.image_url}
                           alt={`${card.character_name} card`}
                           loading="lazy"
-                          className="h-full w-full object-cover"
+                          className="h-full w-full object-contain"
                         />
                       </div>
                       <div className="space-y-1.5 p-3">

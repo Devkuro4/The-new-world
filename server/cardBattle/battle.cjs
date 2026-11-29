@@ -57,8 +57,8 @@ function action(state,actor,cmd,{random=Math.random,now=Date.now()}={}){
     if(b.mode==='pvp'||b.phase!=='action')throw Error('Consumable unavailable');
     let amount=0;
     if(cmd.key==='healthPotion'){amount=Math.min(c.stats.HP-c.hp,Math.round(c.stats.HP*.30));if(!amount)throw Error('HP already full');c.hp+=amount;}
-    else if(cmd.key==='purificationVial'||cmd.key==='antidote'){const keys=Object.keys(c.status).filter(k=>cmd.key==='purificationVial'||['poison','badlyPoisoned'].includes(k));if(!keys.length)throw Error('No eligible status effect');delete c.status[keys[0]];}
-    else if(cmd.key==='energyElixir'){const m=opts.moves.find(x=>x.index===cmd.index&&x.remaining>0);if(!m)throw Error('Select a move on cooldown');if(m.category==='ultimate')throw Error('Energy Elixir cannot restore Ultimate move cooldowns');c.cooldowns[m.id]=0;}
+    else if(cmd.key==='purificationVial'||cmd.key==='antidote'){const keys=Object.keys(c.status).filter(k=>cmd.key==='purificationVial'||['burn','badlyBurned','poison','badlyPoisoned'].includes(k));if(!keys.length)throw Error('No eligible status effect');delete c.status[keys[0]];}
+    else if(cmd.key==='energyElixir'){const m=opts.moves.find(x=>x.index===cmd.index&&x.remaining>0);if(!m)throw Error('Select a move on cooldown');c.cooldowns[m.id]=Math.max(0,c.cooldowns[m.id]-1);}
     else throw Error('Unknown consumable');
     log('item',{card:c.uid,key:cmd.key,amount,hp:c.hp,maxHp:c.stats.HP});
     tick(c);resolve(1-b.turn);

@@ -14,8 +14,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import yts from 'yt-search';
 import {
   COMMAND_CATEGORIES,
@@ -49,8 +47,8 @@ import {
 } from './profileRenderer.ts';
 
 const CARD_BATTLE_COMMANDS = new Set([
-  'cb', 'starter', 'cards', 'catalog', 'ss', 'ci', 'card', 'deck', 'swap', 't2col', 'wild', 'claim', 'pvp', 'tower', 'next',
-  'exped', 'move', 'switch', 'desperate', 'pass', 'forfeit', 'heal', 'cardshop', 'cardpack', 'openpack', 'openspack',
+  'cb', 'starter', 'cards', 'catalog', 'ss', 'ci', 'card', 'deck', 'battledeck', 'swap', 't2col', 'wild', 'claim', 'pvp', 'tower', 'next',
+  'exped', 'move', 'switch', 'desperate', 'pass', 'forfeit', 'heal', 'cardshop', 'openpack', 'openspack',
   'bag', 'merge', 'learn', 'cmi', 'effects',
 ]);
 
@@ -80,6 +78,32 @@ export interface AiConversationTurn {
   timestamp: string;
 }
 
+type MafiaRole = 'mafia' | 'doctor' | 'detective' | 'civilian';
+interface MafiaPlayer { id: string; name: string; jid: string; role: MafiaRole; alive: boolean; missedVotes?: number }
+interface MafiaGame {
+  rolesPending?: boolean;
+  deadline?: number;
+  expiresAt?: number;
+  hostId: string;
+  hostMode: 'bot' | 'player';
+  targetPlayers: number;
+  phase: 'lobby' | 'night' | 'day' | 'ended';
+  round: number;
+  players: MafiaPlayer[];
+  night: { kill?: string; save?: string; inspect?: string };
+  votes: Record<string, string>;
+}
+interface HotPotatoGame {
+  deadline?: number;
+  expiresAt?: number;
+  hostId: string;
+  phase: 'lobby' | 'playing';
+  players: Array<{ id: string; name: string; jid: string; alive: boolean }>;
+  holderId?: string;
+  passesLeft: number;
+  round: number;
+}
+
 export interface BotState {
   cardBattle?: Record<string, any>;
   config: BotConfig;
@@ -94,11 +118,10 @@ export interface BotState {
   activeQuizzes?: Record<string, ActiveQuiz & { id: string }>;
   activeBlackjack: Record<string, BlackjackSession>;
   activeConnect4: Record<string, { board: number[][]; turn: number }>;
-  activeWordChain: Record<string, { lastWord: string; used: string[]; score: number }>;
-  activeHangman?: Record<string, { word: string; guessed: string[]; lives: number }>;
-  activeRiddles?: Record<string, { q: string; a: string; reward: number }>;
-  activeMathQuizzes?: Record<string, { q: string; a: number; reward: number }>;
-  activeGuessNumber?: Record<string, { number: number; attempts: number }>;
+  activeWordChain: Record<string, { lastWord: string; used: string[]; score: number; lastPlayerId?: string }>;
+  activeMafia: Record<string, MafiaGame>;
+  pendingMafiaReopen: Record<string, true>;
+  activeHotPotato: Record<string, HotPotatoGame>;
   lotteryPool: {
     jackpot: number;
     tickets: Array<{ playerId: string; playerName: string }>;
@@ -212,6 +235,9 @@ function createInitialState(): BotState {
     activeBlackjack: {},
     activeConnect4: {},
     activeWordChain: {},
+    activeMafia: {},
+    pendingMafiaReopen: {},
+    activeHotPotato: {},
     lotteryPool: {
       jackpot: 4500,
       tickets: [{ playerId: 'admin-rem', playerName: 'Rem' }],
@@ -309,6 +335,7 @@ function loadState(cloudRaw?: string): BotState {
           parsed.aiConversations && typeof parsed.aiConversations === 'object' ? parsed.aiConversations : {},
         aiMemories: parsed.aiMemories && typeof parsed.aiMemories === 'object' ? parsed.aiMemories : {},
         stats: { ...base.stats, ...(parsed.stats || {}) },
+        pendingMafiaReopen: parsed.pendingMafiaReopen || {},
       };
       if (loaded.config.supportInfo === 'Need help with Pieck? Use .support <issue> to open a ticket for Master Kaneki and the mod team.') {
         loaded.config.supportInfo = base.config.supportInfo;
@@ -339,45 +366,28 @@ export async function restoreCloudState(): Promise<void> {
   persistState();
 }
 
+let stateSaveTimer: ReturnType<typeof setTimeout> | undefined;
 export function persistState(): void {
-  const serialized = JSON.stringify(botState);
-  queueBotSnapshot(serialized);
+  if (!stateSaveTimer) stateSaveTimer = setTimeout(flushStateNow, 250);
+}
+export function flushStateNow(): void {
+  if (stateSaveTimer) clearTimeout(stateSaveTimer);
+  stateSaveTimer = undefined;
+  const snapshot = JSON.stringify(botState);
+  queueBotSnapshot(snapshot);
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
-    fs.writeFileSync(STATE_FILE, serialized, 'utf8');
+    fs.writeFileSync(STATE_FILE + '.tmp', snapshot, 'utf8');
+    fs.renameSync(STATE_FILE + '.tmp', STATE_FILE);
   } catch {
     // Non-fatal in read-only environments
   }
 }
 
-function hasCardBattleWorkDue(cb: Record<string, any>, now: number): boolean {
-  const runs = cb.exped?.runs;
-  if (runs) {
-    for (const r of Object.values(runs) as Array<any>) {
-      if (r && !r.completedAt && now >= Number(r.endsAt || 0)) return true;
-    }
-  }
-  for (const key of ['exped', 'wild', 'pvp', 'tower']) {
-    const outbox = cb[key]?.outbox;
-    if (outbox && Object.keys(outbox).length > 0) return true;
-  }
-  const nextSpawn = cb.nextSpawn;
-  if (nextSpawn) {
-    const wildGroups = cb.wild?.groups || {};
-    for (const [group, due] of Object.entries(nextSpawn)) {
-      if (group.endsWith('@g.us') && now >= Number(due || 0) && !Object.hasOwn(wildGroups, group)) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
 export function tickCardBattle(): Array<{group: string; text: string; artwork?: CardArtwork}> {
   if (!botState.cardBattle) return [];
-  if (!hasCardBattleWorkDue(botState.cardBattle, Date.now())) return [];
   const draft = structuredClone(botState.cardBattle);
   const notices = cardBattleAdapter.tick(draft);
   if (JSON.stringify(draft) !== JSON.stringify(botState.cardBattle)) {
@@ -393,13 +403,8 @@ const LOTTERY_TICKET_PRICE = 250;
 const LOTTERY_DRAW_THRESHOLD = 5;
 const LOTTERY_BASE_SEED = 1000;
 const WORK_COOLDOWN_MS = 3 * 60_000;
-const BEG_COOLDOWN_MS = 2 * 60_000;
-const CRIME_COOLDOWN_MS = 6 * 60_000;
 const FISH_COOLDOWN_MS = 5 * 60_000;
-const DIG_COOLDOWN_MS = 4 * 60_000;
 const DAILY_COOLDOWN_MS = 20 * 60 * 60_000;
-const WEEKLY_COOLDOWN_MS = 7 * 24 * 60 * 60_000;
-const MONTHLY_COOLDOWN_MS = 30 * 24 * 60 * 60_000;
 const ROB_COOLDOWN_MS = 10 * 60_000;
 const HEIST_COOLDOWN_MS = 15 * 60_000;
 const LOAN_INTEREST_RATE = 0.1;
@@ -448,10 +453,6 @@ const LOOT_SELL_PRICES: Record<string, number> = {
   'Koi Charm': 280,
   'Dragon Scale': 520,
   'Abyss Pearl': 950,
-  'Rusty Coin': 85,
-  'Old Relic': 220,
-  'Ruby Gem': 480,
-  'Golden Chest': 900,
 };
 
 function formatGold(amount: number): string {
@@ -519,12 +520,6 @@ function normalizePlayer(player: PlayerProfile): PlayerProfile {
     loan: safeInt(player.loan, 0),
     messagesSent: safeInt(player.messagesSent, 0),
     lastChatXpAt: safeInt(player.lastChatXpAt, 0),
-    dailyStreak: safeInt(player.dailyStreak, 0),
-    lastWeekly: safeInt(player.lastWeekly, 0) || undefined,
-    lastMonthly: safeInt(player.lastMonthly, 0) || undefined,
-    lastBeg: safeInt(player.lastBeg, 0) || undefined,
-    lastCrime: safeInt(player.lastCrime, 0) || undefined,
-    lastDig: safeInt(player.lastDig, 0) || undefined,
     coverFile: typeof player.coverFile === 'string' && player.coverFile.trim() ? player.coverFile : undefined,
     joinedAt: player.joinedAt || '2026-11-01T00:00:00Z',
     customName: Boolean(player.customName),
@@ -561,12 +556,6 @@ function parseAmountToken(raw: string | undefined, maxAvailable: number): number
   }
   if (cleaned === 'half') {
     return maxAvailable > 0 ? Math.floor(maxAvailable / 2) : 0;
-  }
-  if (cleaned.endsWith('%')) {
-    const pct = Number(cleaned.slice(0, -1));
-    if (!Number.isFinite(pct) || pct <= 0 || pct > 100 || maxAvailable <= 0) return null;
-    const val = Math.floor((maxAvailable * pct) / 100);
-    return val > 0 ? val : null;
   }
   const match = cleaned.match(/^(\d+(?:\.\d+)?)([km])?$/);
   if (!match) return null;
@@ -940,11 +929,10 @@ async function getYouTubeMeta(url: string): Promise<{ title: string; thumbnail?:
   }
 }
 
-const MAX_PLAY_SECONDS = Number(process.env.PLAY_MAX_SECONDS) || 420; // 7 min default to save outbound bandwidth
-const MAX_PLAY_BYTES = Math.max(2, Number(process.env.PLAY_MAX_MB) || 12) * 1024 * 1024;
-const MAX_VIDEO_BYTES = Math.max(2, Number(process.env.VIDEO_MAX_MB) || 15) * 1024 * 1024;
-const PLAY_CACHE_TTL_MS = Math.max(1, Number(process.env.PLAY_CACHE_TTL_HOURS) || 24) * 60 * 60 * 1000;
-const PLAY_CACHE_MAX_BYTES = Math.max(5, Number(process.env.PLAY_CACHE_MAX_MB) || 40) * 1024 * 1024;
+const MAX_PLAY_SECONDS = Number(process.env.PLAY_MAX_SECONDS) || 900; // 15 min default
+const MAX_PLAY_BYTES = 40 * 1024 * 1024;
+const PLAY_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const PLAY_CACHE_MAX_BYTES = 250 * 1024 * 1024;
 const playDownloads = new Map<string, Promise<DownloadResult>>();
 
 function playCacheDir(): string {
@@ -1045,8 +1033,8 @@ function ensureYtDlp(): Promise<string> {
         redirect: 'follow',
         signal: AbortSignal.timeout(90_000),
       });
-      if (!res.ok || !res.body) throw new Error(`Couldn't download yt-dlp (HTTP ${res.status}).`);
-      await pipeline(Readable.fromWeb(res.body as any), fs.createWriteStream(target, { mode: 0o755 }));
+      if (!res.ok) throw new Error(`Couldn't download yt-dlp (HTTP ${res.status}).`);
+      fs.writeFileSync(target, Buffer.from(await res.arrayBuffer()));
       fs.chmodSync(target, 0o755);
       if (!(await works(target))) throw new Error('Downloaded yt-dlp but it will not run on this server.');
       console.log(`[yt-dlp] auto-installed at ${target}`);
@@ -1167,13 +1155,14 @@ function runYtDlpOnce(
 ): Promise<DownloadResult & { botCheck?: boolean; badFlag?: boolean }> {
   return new Promise((resolve) => {
     const outBase = path.join(os.tmpdir(), `dl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-    const maxBytes = kind === 'video' ? MAX_VIDEO_BYTES : MAX_PLAY_BYTES;
+    const maxBytes = kind === 'video' ? 30 * 1024 * 1024 : MAX_PLAY_BYTES;
     const args = [
       '-f',
       kind === 'audio'
-        // Audio-only formats first (96kbps keeps song files ~2-4MB instead of 10-40MB).
-        ? 'bestaudio[ext=m4a][abr<=96]/bestaudio[abr<=96]/bestaudio[ext=m4a][abr<=130]/bestaudio[abr<=130]/bestaudio[filesize<12M]/bestaudio[filesize_approx<12M]/worstaudio/worst[ext=mp4]/worst'
-        : 'b[ext=mp4][height<=480]/b[ext=mp4][height<=720]/b[ext=mp4]/b',
+        // Audio-only formats first. Never fall back to plain `best` (that is a 720p video, easily 40+ MB for one song);
+        // the last resorts are the smallest combined formats.
+        ? 'bestaudio[ext=m4a][abr<=130]/bestaudio[abr<=130]/bestaudio[filesize<35M]/bestaudio[filesize_approx<35M]/worstaudio/worst[ext=mp4]/worst'
+        : 'b[ext=mp4][height<=720]/b[ext=mp4]/b',
       '--no-playlist', '--no-warnings', '--no-mtime',
       '--concurrent-fragments', '4', '--http-chunk-size', '10M',
       '--max-filesize', `${Math.round(maxBytes / (1024 * 1024))}M`,
@@ -1423,7 +1412,7 @@ function normalizeCategoryToken(value: string): string {
     .toLowerCase();
 }
 
-function buildMenu(categoryFilter?: string, userName?: string): { caption: string; body: string } {
+function buildMenu(categoryFilter?: string): { caption: string; body: string } {
   const c = botState.config;
   const visible = botState.commands.filter((command) => command.enabled);
   const query = categoryFilter ? normalizeCategoryToken(categoryFilter) : '';
@@ -1442,7 +1431,6 @@ function buildMenu(categoryFilter?: string, userName?: string): { caption: strin
     title: c.bannerTitle,
     botName: c.botName,
     prefix: c.prefix,
-    userName,
     groups: COMMAND_CATEGORIES.map((category) => {
       const underDevelopment = category === 'Downloaders';
       return {
@@ -1488,14 +1476,7 @@ function appendAiTurn(playerId: string, userText: string, assistantText: string)
   if (list.length > 16) {
     list.splice(0, list.length - 16);
   }
-  delete botState.aiConversations[playerId];
   botState.aiConversations[playerId] = list;
-  const keys = Object.keys(botState.aiConversations);
-  if (keys.length > 60) {
-    for (const staleKey of keys.slice(0, keys.length - 60)) {
-      delete botState.aiConversations[staleKey];
-    }
-  }
 }
 
 function savePlayerMemory(playerId: string, rawNote: string): boolean {
@@ -1589,11 +1570,17 @@ type IncomingParams = AiContext & {
 };
 export function handleIncomingMessage(params: IncomingParams): Promise<BotReplyPayload> {
   params.senderId = params.senderAccountIds?.find(id => Object.hasOwn(botState.players, id)) ?? params.senderId;
-  return serialize(params, params.senderId, async () => {
+  const run = async () => {
     const welcome = params.source === 'baileys' ? undefined : takeAfkReturn(params.senderId, params.text);
     const reply = await handleIncomingMessageInternal(params);
     return welcome ? { ...reply, text: `${welcome}\n\n${reply.text}`, hideText: false } : reply;
-  });
+  };
+  // Keep commands ordered per sender, but separate from slow AI chat.
+  const input = params.text.trim();
+  const prefix = botState.config.prefix || '.';
+  const command = input.startsWith(prefix) ? findCommand(input.slice(prefix.length).trim().split(/\s+/)[0]) : undefined;
+  if (command && ['hotpotato', 'mafia'].includes(command.name)) return run();
+  return serialize(params, params.senderId + (input.startsWith(prefix) ? ':commands' : ''), run);
 }
 function clearAfk(player?: PlayerProfile): string | undefined {
   if (!player?.afkReason) return undefined;
@@ -1769,15 +1756,15 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
     }
 
     const DEDICATED_XP_COMMANDS = new Set([
-      'work', 'beg', 'crime', 'fish', 'dig', 'daily', 'weekly', 'monthly', 'card', 'rc', 'sc', 'claim', 'use', 'rob', 'heist',
-      'slots', 'cf', 'dice', 'db', 'dp', 'roulette', 'horse', 'rr', 'gamble', 'bj', 'highlow', 'crash',
-      'aquiz', 'c4', 'wcg', 'hangman', 'riddle', 'mathquiz', 'guessnumber', 'chess', 'enter', 'pmenu',
+      'work', 'fish', 'daily', 'card', 'rc', 'sc', 'claim', 'use', 'rob', 'heist',
+      'slots', 'cf', 'dice', 'db', 'dp', 'roulette', 'horse', 'rr', 'gamble', 'bj',
+      'aquiz', 'c4', 'wcg', 'chess', 'enter', 'pmenu',
     ]);
     const PASSIVE_EXEMPT_COMMANDS = new Set([
       'menu', 'help', 'p', 'profile', 'xp', 'level', 'rank', 'setpp', 'setcover',
       'edit', 'bio', 'setage', 'rename', 'setxp', 'bal', 'balance', 'inv', 'inventory',
-      'rich', 'richg', 'topmoney', 'topbank', 'lb', 'leaderboard', 'stlb', 'myshame', 'mycds', 'transactions',
-      'rules', 'support', 'community', 'addbot', 'test', 'ping', 'stats', 'bots', 'url', 'otp', 'owner', 'mods', 'mem', 'memories', 'warnings',
+      'rich', 'richg', 'lb', 'leaderboard', 'stlb', 'myshame', 'mycds', 'transactions',
+      'mafia', 'hotpotato', 'rules', 'support', 'community', 'addbot', 'test', 'stats', 'bots', 'url', 'otp', 'owner', 'mods', 'mem', 'memories',
     ]);
 
     if (CARD_BATTLE_COMMANDS.has(cmdDef.name)) {
@@ -1786,7 +1773,7 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
         ids.find(id => draft.economy?.players?.[id]?.cards?.length) ??
         ids.find(id => Object.hasOwn(draft.economy?.players ?? {}, id)) ?? ids[0];
       const target = accountForBattle(params.targetAccountIds ?? []);
-      const aliases: Record<string, string> = { starter: 'start', cards: 'collection', collection: 'collection', cardshop: 'shop', expedition: 'exped' };
+      const aliases: Record<string, string> = { starter: 'start', start: 'start', cards: 'collection', collection: 'collection', bd: 'battledeck', cardshop: 'shop', expedition: 'exped' };
       const token = rawCmd.toLowerCase();
       const subcommand = token === 'cb' ? (restTokens[0] || 'help').toLowerCase() : token;
       const labelFn = (id: string) => botState.players[id]?.name || (id.startsWith('wild:') ? 'Wild Card' : id.startsWith('tower:') ? 'Tower' : id);
@@ -1808,12 +1795,15 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
         for (const side of visual.sides) side.id = labelFn(side.id);
         if (visual.winner) visual.winner = labelFn(visual.winner);
         for (const event of visual.events || []) if (event.winner) event.winner = labelFn(event.winner);
-        return (cardBattleRenderer.renderBattleFast || cardBattleRenderer.renderBattle)(visual, { effectsEnabled: Boolean(draft.settings?.effectsEnabled) });
+        return cardBattleRenderer.renderBattle(visual, { effectsEnabled: Boolean(draft.settings?.effectsEnabled) });
       };
       reply = { text: result.text, mentions: result.mentions, handler: 'Card Battle' };
       try {
         if (result.battle) {
           reply.imageBuffer = await renderBattleVisual(result.battle);
+        }
+        else if (result.deckVisual) {
+          reply.imageBuffer = await cardBattleRenderer.renderDeck(result.deckVisual);
         }
         else if (result.asset) {
           const assetPath = path.resolve(process.cwd(), 'server/cardBattle/assets', String(result.asset));
@@ -1847,14 +1837,10 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
       return reply;
     }
 
-    const isAllShortcut = ['depall', 'depositall', 'wdall', 'withdrawall'].includes(rawCmd.toLowerCase()) && restTokens.length === 0;
-    const effectiveArgs = isAllShortcut ? ['all'] : restTokens;
-    const effectiveArgStr = effectiveArgs.join(' ').trim();
-
     reply = await executeBuiltInCommand(
       cmdDef.name,
-      effectiveArgs,
-      effectiveArgStr,
+      restTokens,
+      argStr,
       player,
       params.chatMode,
       params.quotedText,
@@ -1872,7 +1858,7 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
       awardXp(player, 10);
     }
 
-    let finalText = applyTextUi(reply.text);
+    let finalText = cmdDef.category === 'Games' ? reply.text : applyTextUi(reply.text);
     let finalCaption = reply.imageCaption;
     if (player.level > levelBefore && cmdDef.name !== 'setxp') {
       const levelUpBanner = `\n\n⬆️ *LEVEL UP!* Lv.${levelBefore} → *Lv.${player.level}* (${getPlayerRank(player.level)})`;
@@ -1888,7 +1874,7 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
       ...reply,
       text: finalText,
       imageCaption: finalCaption,
-      thumbnail: reply.thumbnail || buildCommandThumbnail(cmdDef, prefix),
+      thumbnail: cmdDef.category === 'Games' ? undefined : reply.thumbnail || buildCommandThumbnail(cmdDef, prefix),
     };
     recordLog(params, input, reply, Date.now() - started);
     persistState();
@@ -1929,6 +1915,166 @@ function recordLog(
   }
 }
 
+export function markMafiaReopen(group: string): void {
+  botState.pendingMafiaReopen[group] = true;
+  persistState();
+}
+export function clearMafiaReopen(group: string): void {
+  if (botState.pendingMafiaReopen[group]) { delete botState.pendingMafiaReopen[group]; persistState(); }
+}
+function markGameReopen(game: MafiaGame): void {
+  const entry = Object.entries(botState.activeMafia).find(([, active]) => active === game);
+  if (entry) markMafiaReopen(entry[0]);
+}
+// Give the recipient a full turn after the WhatsApp notice is actually sent.
+// The bounded delivery grace still allows recovery if a send stalls or the bot restarts.
+export function gameClock(group: string, kind: 'Mafia' | 'Hot Potato') {
+  const game = kind === 'Mafia' ? botState.activeMafia[group] : botState.activeHotPotato[group];
+  return game?.deadline;
+}
+export function deferGameClock(group: string, kind: 'Mafia' | 'Hot Potato', previous?: number): () => void {
+  const games = kind === 'Mafia' ? botState.activeMafia : botState.activeHotPotato;
+  const game = games[group];
+  if (!game?.deadline || game.deadline === previous || game.phase === 'ended') return () => {};
+  const duration = game.phase === 'lobby' ? 300_000 : game.phase === 'night' ? 60_000 : game.phase === 'day' ? 180_000 : 10_000;
+  const deliveryDeadline = Date.now() + 45_000 + duration;
+  game.deadline = deliveryDeadline;
+  persistState();
+  return () => {
+    if (games[group] === game && game.deadline === deliveryDeadline) { game.deadline = Date.now() + duration; persistState(); }
+  };
+}
+export function finishMafiaRoleSetup(group: string): void {
+  const game = botState.activeMafia[group];
+  if (game?.phase === 'night' && game.rolesPending) { game.rolesPending = false; persistState(); }
+}
+const alive = (current: MafiaGame) => current.players.filter(member => member.alive);
+    const tag = (member?: MafiaPlayer) => member?.jid ? `@${member.jid.split('@')[0].split(':')[0]}` : '@player';
+    const mentionsFor = (...members: Array<MafiaPlayer | undefined>) => [...new Set(members.filter((member): member is MafiaPlayer => Boolean(member?.jid)).map(member => member.jid))];
+    const narrate = (lines: string[]) => lines[Math.floor(Math.random() * lines.length)];
+    const roster = (current: MafiaGame, livingOnly = false) => current.players
+      .map((member, index) => ({ member, seat: index + 1 }))
+      .filter(({ member }) => !livingOnly || member.alive)
+      .map(({ member, seat }) => `${seat}. ${tag(member)}${member.alive ? '' : ' — eliminated'}`).join('\n');
+    const winner = (current: MafiaGame) => {
+      const mafia = alive(current).filter(member => member.role === 'mafia').length;
+      const town = alive(current).length - mafia;
+      if (mafia === 0 && town === 0) return '🏚️ The town is empty. Nobody wins.';
+      if (mafia === 0) return '🏘️ The church bells thunder across the rooftops. *The Town wins!* Every Mafia member has been unmasked.';
+      if (mafia >= town) return '🔪 The last resistance falls silent as shadows claim the streets. *The Mafia wins!* They now control the town.';
+      return undefined;
+    };
+    const resolveNight = (current: MafiaGame) => {
+      const p = botState.config.prefix;
+      const victim = current.players.find(member => member.id === current.night.kill && member.alive);
+      const saved = victim && current.night.save === victim.id;
+      if (victim && !saved) victim.alive = false;
+      const result = !victim
+        ? narrate([
+          '🌅 Dawn breaks over the silent town. Somehow, everyone survived the night.',
+          '🌅 Morning bells ring. The shadows hunted, but found no victim.',
+        ])
+        : saved
+          ? narrate([
+            '🌅 A scream cut through the darkness—but the Doctor arrived in time. Nobody died.',
+            '🌅 The Mafia struck beneath the moonlight, yet the Doctor pulled their target back from death.',
+          ])
+          : narrate([
+            `🌅 The town wakes to a gunshot's echo. *${tag(victim)}* was found lifeless at dawn.`,
+            `🌅 Footsteps vanish into the mist. When the doors open, *${tag(victim)}* is gone forever.`,
+            `🌅 The morning bell tolls once for *${tag(victim)}*, claimed by the Mafia in the night.`,
+          ]);
+      current.night = {};
+      current.votes = {};
+      current.rolesPending = false;
+      markGameReopen(current);
+      const won = winner(current);
+      if (won) { current.phase = 'ended'; current.deadline = undefined; } else { current.phase = 'day'; current.deadline = Date.now() + 180_000; }
+      return `${result}\n\n${won || `The town square is open again. Everyone may now speak, discuss and accuse.\n\n*Living players*\n${roster(current, true)}\n\nVote with *${p}mafia vote <number>*. You have *3 minutes*.`}`;
+    };
+    const beginNight = (current: MafiaGame) => {
+      const p = botState.config.prefix;
+      current.phase = 'night'; current.rolesPending = false; current.deadline = Date.now() + 60_000;
+      current.round += 1;
+      current.night = {};
+      current.votes = {};
+      const scene = narrate([
+        '🌙 The sun sinks beyond the rooftops. Doors lock, candles die, and the town belongs to the shadows.',
+        '🌙 Darkness folds over the village. Every sound feels closer; every neighbour feels dangerous.',
+        '🌙 The final lantern goes out. Somewhere in the night, the Mafia begins to move.',
+      ]);
+      return `${scene}\n\n*Night ${current.round}*\n\n*Living players*\n${roster(current, true)}\n\nThe group is now closed. Special roles have *60 seconds* to DM Pieck using the permanent seat number.`;
+    };
+
+function resolveMafiaVote(game: MafiaGame): BotReplyPayload {
+  const inactive = alive(game).filter(member => {
+    member.missedVotes = game.votes[member.id] ? 0 : (member.missedVotes || 0) + 1;
+    return member.missedVotes >= 2;
+  });
+  const totals: Record<string, number> = {};
+  for (const member of alive(game)) {
+    const target = game.votes[member.id];
+    if (target && !inactive.includes(member) && alive(game).some(m => m.id === target)) totals[target] = (totals[target] || 0) + 1;
+  }
+  for (const member of inactive) member.alive = false;
+  const candidates = Object.entries(totals).filter(([id]) => alive(game).some(m => m.id === id));
+  const highest = Math.max(0, ...candidates.map(([, count]) => count));
+  const leaders = candidates.filter(([, count]) => count === highest);
+  const target = leaders.length === 1 ? alive(game).find(m => m.id === leaders[0][0]) : undefined;
+  let result = inactive.length ? `⌛ Eliminated for missing two votes: ${inactive.map(tag).join(', ')}.\n\n` : '';
+  const inactivityWinner = winner(game);
+  if (!inactivityWinner && target) {
+    target.alive = false;
+    result += `⚖️ The town reaches its verdict. *${tag(target)}* is eliminated. Their role was *${target.role.toUpperCase()}*.`;
+  } else if (!inactivityWinner) result += '⚖️ No decisive vote. Nobody is voted out.';
+  const won = inactivityWinner || winner(game);
+  if (won) { game.phase = 'ended'; game.deadline = undefined; markGameReopen(game); return { text: `${result}\n\n${won}`, mentions: mentionsFor(...game.players), groupMode: 'not_announcement', handler: 'Mafia' }; }
+  return { text: result, mentions: mentionsFor(...game.players), handler: 'Mafia', followUp: { text: beginNight(game), mentions: mentionsFor(...game.players), groupMode: 'announcement', handler: 'Mafia' } };
+}
+const potatoTag = (member?: HotPotatoGame['players'][number]) => member?.jid ? `@${member.jid.split('@')[0].split(':')[0]}` : '@player';
+const potatoMentions = (...members: Array<HotPotatoGame['players'][number] | undefined>) => [...new Set(members.filter(member => member?.jid).map(member => member!.jid))];
+const potatoList = (game: HotPotatoGame) => game.players.map((member, i) => `${i + 1}. ${potatoTag(member)}${member.alive ? '' : ' — eliminated'}`).join('\n');
+function explodePotato(group: string, game: HotPotatoGame, reason: string): BotReplyPayload {
+  const target = game.players.find(m => m.id === game.holderId && m.alive);
+  if (target) target.alive = false;
+  const survivors = game.players.filter(m => m.alive);
+  const scene = `💥 The potato exploded on *${potatoTag(target)}*! ${reason}`;
+  if (survivors.length <= 1) {
+    delete botState.activeHotPotato[group];
+    return { text: `${scene}\n\n${survivors.length ? `🏆 *${potatoTag(survivors[0])} wins Hot Potato!*` : 'Game ended.'}`, mentions: potatoMentions(target, survivors[0]), handler: 'Hot Potato' };
+  }
+  const holder = survivors[Math.floor(Math.random() * survivors.length)];
+  game.round += 1; game.passesLeft = 3 + Math.floor(Math.random() * 4); game.holderId = holder.id; game.deadline = Date.now() + 10_000;
+  return { text: `${scene}\n\n*🥔 Round ${game.round}*\n${potatoTag(holder)}, you have *10 seconds* to pass.\n\n${potatoList(game)}`, mentions: potatoMentions(...game.players), handler: 'Hot Potato' };
+}
+export function tickGroupGames(now = Date.now()): Array<{group: string; reply: BotReplyPayload}> {
+  const notices: Array<{group: string; reply: BotReplyPayload}> = [];
+  let changed = false;
+  for (const [group, game] of Object.entries(botState.activeMafia)) {
+    if (game.phase === 'ended') continue;
+    if (!game.deadline || !game.expiresAt) { game.deadline ??= now + (game.phase === 'lobby' ? 300_000 : game.phase === 'night' ? 60_000 : 180_000); game.expiresAt ??= now + 3_600_000; changed = true; }
+    if (now >= game.expiresAt || ((game.phase === 'lobby' || game.rolesPending) && now >= game.deadline)) {
+      markMafiaReopen(group);
+      delete botState.activeMafia[group]; changed = true;
+      notices.push({group, reply: {text: '⌛ Mafia ended: time limit reached. The group is open again.', groupMode: 'not_announcement', handler: 'Mafia'}});
+    } else if (now >= game.deadline) {
+      const reply: BotReplyPayload = game.phase === 'night' ? {text: resolveNight(game), mentions: mentionsFor(...game.players), groupMode: 'not_announcement', handler: 'Mafia'} : resolveMafiaVote(game);
+      notices.push({group, reply}); changed = true;
+    }
+  }
+  for (const [group, game] of Object.entries(botState.activeHotPotato)) {
+    if (!game.deadline || !game.expiresAt) { game.deadline ??= now + (game.phase === 'lobby' ? 300_000 : 10_000); game.expiresAt ??= now + 900_000; changed = true; }
+    if (now >= game.expiresAt || (game.phase === 'lobby' && now >= game.deadline)) {
+      delete botState.activeHotPotato[group]; changed = true;
+      notices.push({group, reply: {text: '⌛ Hot Potato ended: time limit reached.', handler: 'Hot Potato'}});
+    } else if (now >= game.deadline) {
+      notices.push({group, reply: explodePotato(group, game, 'Time ran out.')}); changed = true;
+    }
+  }
+  if (changed) persistState();
+  return notices;
+}
+
 async function executeBuiltInCommand(
   cmd: string,
   args: string[],
@@ -1942,12 +2088,10 @@ async function executeBuiltInCommand(
   aiContext?: IncomingParams
 ): Promise<BotReplyPayload> {
   const p = botState.config.prefix;
-  const cmdStartedAt = Date.now();
-  const uptimeMs = Math.max(1000, Date.now() - (Date.parse(botState.stats.startedAt) || Date.now()));
 
   // ── GENERAL ──
   if (cmd === 'menu' || cmd === 'help') {
-    const menu = buildMenu(argStr, player.name);
+    const menu = buildMenu(argStr);
     const singleMessage = menu.body.length <= 1000;
     return {
       text: menu.body,
@@ -1963,14 +2107,7 @@ async function executeBuiltInCommand(
     };
   }
   if (cmd === 'rules') {
-    return {
-      text: formatDesignERail({
-        title: `📜 ${botState.config.botName} RULES`,
-        rows: botState.config.rulesText.split('\n').filter(Boolean).map((line) => ({ text: line })),
-        footer: `Follow the rules in ${botState.groupSettings.groupName}`,
-      }),
-      handler: 'General',
-    };
+    return { text: `*📜 ${botState.config.botName} Rules*\n\n${botState.config.rulesText}`, handler: 'General' };
   }
   if (cmd === 'support') {
     return {
@@ -1980,14 +2117,7 @@ async function executeBuiltInCommand(
   }
   if (cmd === 'community') {
     return {
-      text: formatDesignERail({
-        title: `🌐 ${botState.config.bannerTitle} COMMUNITY`,
-        rows: [
-          { text: botState.config.communityInfo },
-          { label: 'Active Group', value: botState.groupSettings.groupName },
-        ],
-        footer: `${p}rules · ${p}mods · ${p}guilds`,
-      }),
+      text: `*🌐 ${botState.config.bannerTitle} Official Community*\n${botState.config.communityInfo}\n\nActive Group: *${botState.groupSettings.groupName}*`,
       handler: 'General',
     };
   }
@@ -1997,13 +2127,10 @@ async function executeBuiltInCommand(
       handler: 'General',
     };
   }
-  if (cmd === 'test' || cmd === 'ping') {
-    const latency = Math.max(1, Date.now() - cmdStartedAt);
+  if (cmd === 'test') {
     return {
       text: [
-        cmd === 'ping' ? `*🏓 PONG! — ${botState.config.botName} Online*` : `*⚡ ${botState.config.botName} Online*`,
-        `┣ Latency: *${latency}ms*`,
-        `┣ Uptime: *${formatDuration(uptimeMs)}*`,
+        `*⚡ ${botState.config.botName} Online*`,
         `┣ Prefix: \`${p}\``,
         `┣ Community: ${botState.config.bannerTitle}`,
         `┣ Groq AI: ${hasGroqKey() ? 'Key configured' : 'Key missing'}`,
@@ -2013,18 +2140,14 @@ async function executeBuiltInCommand(
     };
   }
   if (cmd === 'stats') {
-    const allPlayers = Object.values(botState.players);
-    const playerCount = allPlayers.length;
+    const playerCount = Object.keys(botState.players).length;
     const enabledCount = botState.commands.filter((c) => c.enabled).length;
-    const totalGold = allPlayers.reduce((sum, u) => sum + u.wallet + u.bank, 0);
     return {
       text: [
         `*📊 ${botState.config.botName} Runtime Stats*`,
-        `┣ Uptime: *${formatDuration(uptimeMs)}*`,
         `┣ Enabled Commands: *${enabledCount}/${botState.commands.length}*`,
         `┣ Registered Players: *${playerCount}*`,
-        `┣ Commands Processed: *${botState.stats.totalCommands.toLocaleString()}*`,
-        `┣ Gold Pool: *${formatGold(totalGold)}*`,
+        `┣ Commands Processed: *${botState.stats.totalCommands}*`,
         `┗━━━━━━━━━━━`,
       ].join('\n'),
       handler: 'Telemetry',
@@ -2047,19 +2170,13 @@ async function executeBuiltInCommand(
   if (cmd === 'mods') {
     const admins = Object.values(botState.players).filter((user) => user.role === 'owner' || user.role === 'admin');
     const moderators = botState.groupSettings.moderatorNumbers;
-    const rows: Array<{ text: string }> = [
-      ...admins.map((user) => ({
-        text: `${user.role === 'owner' ? '👑' : '🛡️'} ${user.name} (${user.role.toUpperCase()})`,
-      })),
-      ...moderators.map((number) => ({ text: `💠 +${number} (MODERATOR)` })),
-    ];
-    if (rows.length === 0) rows.push({ text: 'No moderators configured yet.' });
     return {
-      text: formatDesignERail({
-        title: `👑 ${botState.config.botName} TEAM & MODERATORS`,
-        rows,
-        footer: 'Please avoid spamming moderators in DMs',
-      }),
+      text: [
+        '*Pieck team*',
+        ...admins.map((user) => `• ${user.name}  —  ${user.role}`),
+        ...moderators.map((number) => `• +${number}  —  moderator`),
+        moderators.length === 0 ? '_No additional moderators._' : '',
+      ].filter(Boolean).join('\n'),
       handler: 'Moderation',
     };
   }
@@ -2736,7 +2853,7 @@ async function executeBuiltInCommand(
     const remaining = WORK_COOLDOWN_MS - (Date.now() - (player.lastWork || 0));
     if (remaining > 0) {
       return {
-        text: `⏳ Shift cooldown! You already completed a guild shift. Rest for *${formatDuration(remaining)}*.`,
+        text: `You already completed a guild shift. Rest for *${formatDuration(remaining)}*.`,
         handler: 'Economy',
         status: 'blocked',
       };
@@ -2747,12 +2864,10 @@ async function executeBuiltInCommand(
       'Ramen Stand Assistant',
       'Dungeon Supply Porter',
       'Scout Regiment Messenger',
-      'Guild Bounty Receptionist',
-      'Magic Crystal Blacksmith',
     ];
     const job = jobs[Math.floor(Math.random() * jobs.length)];
-    const levelBonus = Math.min(200, player.level * 6);
-    const earned = 220 + Math.floor(Math.random() * 181) + levelBonus;
+    const levelBonus = Math.min(150, player.level * 5);
+    const earned = 200 + Math.floor(Math.random() * 151) + levelBonus;
     player.lastWork = Date.now();
     player.wallet += earned;
     awardXp(player, 35);
@@ -2773,102 +2888,11 @@ async function executeBuiltInCommand(
     };
   }
 
-  if (cmd === 'beg') {
-    const remaining = BEG_COOLDOWN_MS - (Date.now() - (player.lastBeg || 0));
-    if (remaining > 0) {
-      return {
-        text: `⏳ Wait *${formatDuration(remaining)}* before begging in the plaza again.`,
-        handler: 'Economy',
-        status: 'blocked',
-      };
-    }
-    player.lastBeg = Date.now();
-    const success = Math.random() < 0.72 + (hasLuckBoost(player) ? 0.06 : 0);
-    if (!success) {
-      const rejections = [
-        'Kazuma walked past and told you to take a guild quest instead.',
-        'A merchant tossed you a wrapper instead of Gold. Better luck next time!',
-        'The plaza guards cleared the street. You earned nothing this time.',
-      ];
-      return {
-        text: `😔 ${rejections[Math.floor(Math.random() * rejections.length)]}`,
-        handler: 'Economy',
-      };
-    }
-    const donors = ['Kind Adventurer', 'Ramen Chef', 'Guild Receptionist', 'Passing Noble', 'Wandering Bard'];
-    const donor = donors[Math.floor(Math.random() * donors.length)];
-    const earned = 45 + Math.floor(Math.random() * 136);
-    player.wallet += earned;
-    awardXp(player, 12);
-    addTransaction(player, `Begged from ${donor}`, earned);
-    return {
-      text: formatDesignERail({
-        title: '🙏 PLAZA KINDNESS',
-        rows: [
-          { text: `${donor} tossed you a pouch of Gold!` },
-          { label: 'Earned', value: `+${formatGold(earned)}` },
-          { label: 'XP', value: '+12 XP' },
-          { label: 'Wallet', value: formatGold(player.wallet) },
-        ],
-        footer: `Earn more with ${p}work · ${p}dig · ${p}fish`,
-      }),
-      handler: 'Economy',
-    };
-  }
-
-  if (cmd === 'crime') {
-    const remaining = CRIME_COOLDOWN_MS - (Date.now() - (player.lastCrime || 0));
-    if (remaining > 0) {
-      return {
-        text: `⏳ Heat is still high! Lay low for *${formatDuration(remaining)}* before attempting *${p}crime*.`,
-        handler: 'Economy',
-        status: 'blocked',
-      };
-    }
-    player.lastCrime = Date.now();
-    const success = Math.random() < (hasLuckBoost(player) ? 0.64 : 0.58);
-    if (success) {
-      const capers = [
-        'smuggled rare mana potions past customs',
-        'cracked a rigged tavern dice table',
-        'picked the lock on a syndicate courier chest',
-        'collected unpaid guild protection fees',
-      ];
-      const caper = capers[Math.floor(Math.random() * capers.length)];
-      const earned = 260 + Math.floor(Math.random() * 591);
-      player.wallet += earned;
-      awardXp(player, 30);
-      addTransaction(player, 'Street Crime Payout', earned);
-      return {
-        text: formatDesignERail({
-          title: '🕶️ CRIME SUCCESSFUL',
-          rows: [
-            { text: `You ${caper}.` },
-            { label: 'Earned', value: `+${formatGold(earned)}` },
-            { label: 'XP', value: '+30 XP' },
-            { label: 'Wallet', value: formatGold(player.wallet) },
-          ],
-          footer: `Deposit safely with ${p}dep all`,
-        }),
-        handler: 'Economy',
-      };
-    }
-    const fine = Math.min(player.wallet, 180 + Math.floor(Math.random() * 171));
-    player.wallet -= fine;
-    player.shamePoints += 1;
-    awardXp(player, 10);
-    if (fine > 0) addTransaction(player, 'Crime Arrest Fine', -fine);
-    return {
-      text: `👮 *Busted!* The city watch caught you mid-caper! Paid *${formatGold(fine)}* in fines and gained +1 Shame Point. (+10 XP)\nWallet: *${formatGold(player.wallet)}*`,
-      handler: 'Economy',
-    };
-  }
-
   if (cmd === 'fish') {
     const remaining = FISH_COOLDOWN_MS - (Date.now() - (player.lastFish || 0));
     if (remaining > 0) {
       return {
-        text: `⏳ The water is still. Try again in *${formatDuration(remaining)}*.`,
+        text: `The water is still. Try again in *${formatDuration(remaining)}*.`,
         imageUrl: await fetchSfwAnimeImage('smile'),
         handler: 'Fishing',
         status: 'blocked',
@@ -2909,79 +2933,26 @@ async function executeBuiltInCommand(
     };
   }
 
-  if (cmd === 'dig') {
-    const remaining = DIG_COOLDOWN_MS - (Date.now() - (player.lastDig || 0));
-    if (remaining > 0) {
-      return {
-        text: `⏳ Your shovel needs a break! Try *${p}dig* again in *${formatDuration(remaining)}*.`,
-        handler: 'Economy',
-        status: 'blocked',
-      };
-    }
-    player.lastDig = Date.now();
-    const finds = [
-      { name: 'Dusty Coin Pouch', gold: 140, item: 'Rusty Coin', xp: 15 },
-      { name: 'Buried Shrine Relic', gold: 320, item: 'Old Relic', xp: 25 },
-      { name: 'Sparkling Ruby Vein', gold: 640, item: 'Ruby Gem', xp: 35 },
-      { name: 'Ancient Dungeon Chest', gold: 1200, item: 'Golden Chest', xp: 50 },
-    ];
-    const luckEdge = hasLuckBoost(player) ? 0.05 : 0;
-    const roll = Math.min(0.999, Math.random() + luckEdge);
-    if (roll < 0.14) {
-      awardXp(player, 10);
-      return {
-        text: `⛏️ You dug up a grumpy mole and some wet dirt... nothing valuable this time. (+10 XP)`,
-        handler: 'Economy',
-      };
-    }
-    const idx = roll > 0.96 ? 3 : roll > 0.8 ? 2 : roll > 0.45 ? 1 : 0;
-    const found = finds[idx];
-    player.wallet += found.gold;
-    player.inventory[found.item] = (player.inventory[found.item] || 0) + 1;
-    awardXp(player, found.xp);
-    addTransaction(player, `Dig (${found.name})`, found.gold);
-    return {
-      text: formatDesignERail({
-        title: '⛏️ TREASURE UNEARTHED',
-        rows: [
-          { label: 'Treasure', value: found.name },
-          { label: 'Earned', value: `+${formatGold(found.gold)}` },
-          { label: 'Item', value: found.item },
-          { label: 'XP', value: `+${found.xp} XP` },
-          { label: 'Wallet', value: formatGold(player.wallet) },
-        ],
-        footer: `Sell treasures with ${p}sell ${found.item}`,
-      }),
-      handler: 'Economy',
-    };
-  }
-
   if (cmd === 'daily') {
-    const now = Date.now();
-    const remaining = DAILY_COOLDOWN_MS - (now - (player.lastDaily || 0));
+    const remaining = DAILY_COOLDOWN_MS - (Date.now() - (player.lastDaily || 0));
     if (remaining > 0) {
       return {
-        text: `⏳ Daily reward already claimed. Return in *${formatDuration(remaining)}*.`,
+        text: `Daily reward already claimed. Return in *${formatDuration(remaining)}*.`,
         handler: 'Economy',
         status: 'blocked',
       };
     }
-    const withinStreakWindow = Boolean(player.lastDaily && now - player.lastDaily <= 48 * 60 * 60_000);
-    const streak = withinStreakWindow ? (player.dailyStreak || 0) + 1 : 1;
-    const streakBonus = Math.min(streak - 1, 14) * 100;
-    const reward = botState.config.dailyReward + streakBonus;
-    player.dailyStreak = streak;
+    const reward = botState.config.dailyReward;
     player.wallet += reward;
     player.orbs += 3;
     player.stardust += 120;
     awardXp(player, 60);
-    player.lastDaily = now;
-    addTransaction(player, `Daily reward (Streak ${streak})`, reward);
+    player.lastDaily = Date.now();
+    addTransaction(player, 'Daily reward', reward);
     return {
       text: [
         '*Daily reward*',
-        `Gold  •  +${formatGold(reward)}${streakBonus > 0 ? ` (+${formatGold(streakBonus)} streak)` : ''}`,
-        `Streak  •  🔥 ${streak} day${streak === 1 ? '' : 's'}`,
+        `Gold  •  +${formatGold(reward)}`,
         'Orbs  •  +3',
         'Stardust  •  +120',
         'XP  •  +60',
@@ -2993,77 +2964,11 @@ async function executeBuiltInCommand(
     };
   }
 
-  if (cmd === 'weekly') {
-    const now = Date.now();
-    const remaining = WEEKLY_COOLDOWN_MS - (now - (player.lastWeekly || 0));
-    if (remaining > 0) {
-      return {
-        text: `⏳ Weekly reward already claimed. Return in *${formatDuration(remaining)}*.`,
-        handler: 'Economy',
-        status: 'blocked',
-      };
-    }
-    const reward = 4500 + Math.floor(Math.random() * 1501);
-    player.lastWeekly = now;
-    player.wallet += reward;
-    player.orbs += 6;
-    player.stardust += 300;
-    awardXp(player, 140);
-    addTransaction(player, 'Weekly Gold Stipend', reward);
-    return {
-      text: formatDesignERail({
-        title: '📆 WEEKLY REWARD',
-        rows: [
-          { label: 'Gold', value: `+${formatGold(reward)}` },
-          { label: 'Orbs', value: '+6' },
-          { label: 'Stardust', value: '+300' },
-          { label: 'XP', value: '+140 XP' },
-          { label: 'Wallet', value: formatGold(player.wallet) },
-        ],
-        footer: `Check all timers with ${p}cds`,
-      }),
-      handler: 'Economy',
-    };
-  }
-
-  if (cmd === 'monthly') {
-    const now = Date.now();
-    const remaining = MONTHLY_COOLDOWN_MS - (now - (player.lastMonthly || 0));
-    if (remaining > 0) {
-      return {
-        text: `⏳ Monthly reward already claimed. Return in *${formatDuration(remaining)}*.`,
-        handler: 'Economy',
-        status: 'blocked',
-      };
-    }
-    const reward = 16_000 + Math.floor(Math.random() * 4001);
-    player.lastMonthly = now;
-    player.wallet += reward;
-    player.orbs += 15;
-    player.stardust += 900;
-    awardXp(player, 350);
-    addTransaction(player, 'Monthly Guild Chest', reward);
-    return {
-      text: formatDesignERail({
-        title: '🗓️ MONTHLY REWARD',
-        rows: [
-          { label: 'Gold', value: `+${formatGold(reward)}` },
-          { label: 'Orbs', value: '+15' },
-          { label: 'Stardust', value: '+900' },
-          { label: 'XP', value: '+350 XP' },
-          { label: 'Wallet', value: formatGold(player.wallet) },
-        ],
-        footer: `Deposit safely with ${p}dep all`,
-      }),
-      handler: 'Economy',
-    };
-  }
-
   if (cmd === 'dep' || cmd === 'deposit') {
     const amt = parseAmountToken(argStr, player.wallet);
     if (amt === null || amt <= 0 || amt > player.wallet) {
       return {
-        text: `Specify a valid deposit amount up to *${formatGold(player.wallet)}* (supports *all*, *half*, *50%*, *1k*).`,
+        text: `Specify a valid deposit amount up to *${formatGold(player.wallet)}* (or *${p}dep all*).`,
         handler: 'Economy',
       };
     }
@@ -3071,15 +2976,7 @@ async function executeBuiltInCommand(
     player.bank += amt;
     addTransaction(player, 'Bank Deposit', -amt);
     return {
-      text: formatDesignERail({
-        title: '🏦 BANK DEPOSIT',
-        rows: [
-          { label: 'Deposited', value: formatGold(amt), dividerAfter: true },
-          { label: 'Wallet', value: formatGold(player.wallet) },
-          { label: 'Bank', value: formatGold(player.bank) },
-        ],
-        footer: `Withdraw anytime with ${p}wd <amount|all|50%>`,
-      }),
+      text: `🏦 Deposited *${formatGold(amt)}* into your bank.\nWallet: ${formatGold(player.wallet)} · Bank: ${formatGold(player.bank)}`,
       handler: 'Economy',
     };
   }
@@ -3088,7 +2985,7 @@ async function executeBuiltInCommand(
     const amt = parseAmountToken(argStr, player.bank);
     if (amt === null || amt <= 0 || amt > player.bank) {
       return {
-        text: `Specify a valid withdrawal amount up to *${formatGold(player.bank)}* (supports *all*, *half*, *50%*, *1k*).`,
+        text: `Specify a valid withdrawal amount up to *${formatGold(player.bank)}* (or *${p}wd all*).`,
         handler: 'Economy',
       };
     }
@@ -3096,24 +2993,13 @@ async function executeBuiltInCommand(
     player.wallet += amt;
     addTransaction(player, 'Bank Withdrawal', amt);
     return {
-      text: formatDesignERail({
-        title: '💵 BANK WITHDRAWAL',
-        rows: [
-          { label: 'Withdrew', value: formatGold(amt), dividerAfter: true },
-          { label: 'Wallet', value: formatGold(player.wallet) },
-          { label: 'Bank', value: formatGold(player.bank) },
-        ],
-        footer: `Deposit anytime with ${p}dep <amount|all|50%>`,
-      }),
+      text: `💵 Withdrew *${formatGold(amt)}* to your wallet.\nWallet: ${formatGold(player.wallet)} · Bank: ${formatGold(player.bank)}`,
       handler: 'Economy',
     };
   }
 
   if (cmd === 'donate' || cmd === 'pay') {
-    const [firstArg = '', secondArg = ''] = args;
-    const firstIsMention = firstArg.startsWith('@');
-    const targetRaw = firstIsMention ? firstArg : secondArg.startsWith('@') ? secondArg : firstArg;
-    const amtRaw = firstIsMention ? secondArg : secondArg.startsWith('@') ? firstArg : secondArg;
+    const [targetRaw = '', amtRaw = ''] = args;
     const recipient = source === 'baileys'
       ? (aiContext?.hasTargetMention ? aiContext.targetAccountIds?.map(id => botState.players[id]).find(Boolean) : undefined)
       : findPlayerTarget(targetRaw);
@@ -3141,14 +3027,7 @@ async function executeBuiltInCommand(
     addTransaction(player, `Sent to ${recipient.name}`, -amt);
     addTransaction(recipient, `Received from ${player.name}`, amt);
     return {
-      text: formatDesignERail({
-        title: '💸 PAYMENT SENT',
-        rows: [
-          { label: 'Sent', value: `${formatGold(amt)} → ${recipient.name}`, dividerAfter: true },
-          { label: 'Wallet', value: formatGold(player.wallet) },
-        ],
-        footer: `Check history with ${p}transactions`,
-      }),
+      text: `🤝 *${player.name}* sent *${formatGold(amt)}* to *@${recipient.name}*.\nYour Wallet: *${formatGold(player.wallet)}*`,
       handler: 'Economy',
     };
   }
@@ -3262,8 +3141,6 @@ async function executeBuiltInCommand(
   }
 
   if (cmd === 'xp' || cmd === 'level' || cmd === 'rank') {
-    const allPlayers = Object.values(botState.players);
-    const globalRank = allPlayers.filter((u) => u.xp > player.xp).length + 1;
     const xpInfo = getLevelXpProgress(player.xp, player.level);
     const filledBlocks = Math.round(xpInfo.ratio * 10);
     const bar = `${'█'.repeat(filledBlocks)}${'░'.repeat(10 - filledBlocks)}`;
@@ -3276,12 +3153,11 @@ async function executeBuiltInCommand(
         rows: [
           { label: 'Player', value: player.customName ? player.name : 'Unset' },
           { label: 'Level', value: `Lv. ${player.level} (${rank})` },
-          { label: 'Global Rank', value: `#${globalRank} of ${allPlayers.length}` },
           { label: 'Progress', value: `[${bar}] ${xpInfo.current}/${xpInfo.needed} XP (${pct}%)` },
           { label: 'Total XP', value: `${player.xp.toLocaleString()} XP` },
           { label: 'Next Level', value: `${remainingToNext.toLocaleString()} XP needed` },
         ],
-        footer: `Earn XP by playing: ${p}work · ${p}daily · ${p}fish · ${p}dig · ${p}aquiz`,
+        footer: `Earn XP by playing: ${p}work · ${p}daily · ${p}fish · ${p}claim · ${p}tower · ${p}aquiz`,
       }),
       handler: 'Profile',
     };
@@ -3374,14 +3250,12 @@ async function executeBuiltInCommand(
     };
   }
 
-  if (cmd === 'rich' || cmd === 'richg' || cmd === 'topmoney' || cmd === 'topbank' || cmd === 'lb' || cmd === 'leaderboard' || cmd === 'shame') {
+  if (cmd === 'rich' || cmd === 'richg' || cmd === 'lb' || cmd === 'leaderboard' || cmd === 'shame') {
     const allPlayers = Object.values(botState.players);
-    const list = cmd === 'richg' ? allPlayers.filter((u) => u.messagesSent > 0 || u.wallet + u.bank > 0) : [...allPlayers];
+    const list = cmd === 'richg' ? allPlayers.filter((u) => u.messagesSent > 0 || u.wallet + u.bank > 0) : allPlayers;
     const sorted = list.sort((a, b) => {
       if (cmd === 'shame') return b.shamePoints - a.shamePoints;
       if (cmd === 'lb' || cmd === 'leaderboard') return b.xp - a.xp;
-      if (cmd === 'topmoney') return b.wallet - a.wallet;
-      if (cmd === 'topbank') return b.bank - a.bank;
       return netWorthOf(b) - netWorthOf(a);
     });
     const title =
@@ -3389,35 +3263,21 @@ async function executeBuiltInCommand(
         ? 'Hall of Shame'
         : cmd === 'lb' || cmd === 'leaderboard'
         ? 'XP Leaderboard'
-        : cmd === 'topmoney'
-        ? 'Top Wallets (Gold)'
-        : cmd === 'topbank'
-        ? 'Top Bank Vaults (Gold)'
         : cmd === 'richg'
         ? 'Group Richest Players'
         : 'Global Richest Players';
-    const medals = ['🥇', '🥈', '🥉'];
-    const rows = sorted.slice(0, 10).map((u, i) => {
-      const metric =
-        cmd === 'shame'
-          ? `${u.shamePoints} shame`
-          : cmd === 'lb' || cmd === 'leaderboard'
-          ? `Lv.${u.level} (${u.xp.toLocaleString()} XP)`
-          : cmd === 'topmoney'
-          ? formatGold(u.wallet)
-          : cmd === 'topbank'
-          ? formatGold(u.bank)
-          : formatGold(netWorthOf(u));
-      const badge = medals[i] || `${i + 1}.`;
-      return { text: `${badge} ${u.name} — ${metric}` };
-    });
-    const myRank = sorted.findIndex((u) => u.id === player.id) + 1;
     return {
-      text: formatDesignERail({
-        title: `🏆 ${title}`,
-        rows: rows.length > 0 ? rows : [{ text: 'No players ranked yet.' }],
-        footer: myRank > 0 ? `Your rank: #${myRank} of ${sorted.length}` : undefined,
-      }),
+      text: `*🏆 ${title}*\n${sorted
+        .map((u, i) => {
+          const metric =
+            cmd === 'shame'
+              ? `${u.shamePoints} shame`
+              : cmd === 'lb' || cmd === 'leaderboard'
+              ? `Lv.${u.level} (${u.xp} XP)`
+              : formatGold(netWorthOf(u));
+          return `${i + 1}. *${u.name}* — ${metric}`;
+        })
+        .join('\n')}`,
       handler: 'Leaderboards',
     };
   }
@@ -3732,30 +3592,19 @@ async function executeBuiltInCommand(
     const now = Date.now();
     const cdLabel = (last: number | undefined, cdMs: number) => {
       const rem = cdMs - (now - (last || 0));
-      return rem > 0 ? `⏳ ${formatDuration(rem)}` : '✅ Ready';
+      return rem > 0 ? formatDuration(rem) : 'Ready';
     };
-    const streak = player.dailyStreak || 0;
-    return {
-      text: formatDesignERail({
-        title: `⏱️ COOLDOWNS (${player.name})`,
-        rows: [
-          { label: 'Daily', value: `${cdLabel(player.lastDaily, DAILY_COOLDOWN_MS)}${streak > 0 ? ` (🔥 ${streak}d)` : ''}` },
-          { label: 'Weekly', value: cdLabel(player.lastWeekly, WEEKLY_COOLDOWN_MS) },
-          { label: 'Monthly', value: cdLabel(player.lastMonthly, MONTHLY_COOLDOWN_MS) },
-          { label: 'Work', value: cdLabel(player.lastWork, WORK_COOLDOWN_MS) },
-          { label: 'Beg', value: cdLabel(player.lastBeg, BEG_COOLDOWN_MS) },
-          { label: 'Crime', value: cdLabel(player.lastCrime, CRIME_COOLDOWN_MS) },
-          { label: 'Fish', value: cdLabel(player.lastFish, FISH_COOLDOWN_MS) },
-          { label: 'Dig', value: cdLabel(player.lastDig, DIG_COOLDOWN_MS) },
-          { label: 'Rob', value: cdLabel(player.lastRob, ROB_COOLDOWN_MS) },
-          { label: 'Heist', value: cdLabel(player.lastHeist, HEIST_COOLDOWN_MS), dividerAfter: true },
-          { label: 'Luck Potion', value: hasLuckBoost(player) ? `🍀 ${formatDuration((player.luckBoostUntil || 0) - now)}` : 'Inactive' },
-          { label: 'Rob Shield', value: hasRobShield(player) ? `🛡️ ${formatDuration((player.robShieldUntil || 0) - now)}` : 'Inactive' },
-        ],
-        footer: `Use ${p}shop to buy Luck Potions & Rob Shields`,
-      }),
-      handler: 'Economy',
-    };
+    const lines = [
+      `⏱️ *Cooldowns (${player.name})*`,
+      `• Daily: *${cdLabel(player.lastDaily, DAILY_COOLDOWN_MS)}*`,
+      `• Work: *${cdLabel(player.lastWork, WORK_COOLDOWN_MS)}*`,
+      `• Fish: *${cdLabel(player.lastFish, FISH_COOLDOWN_MS)}*`,
+      `• Rob: *${cdLabel(player.lastRob, ROB_COOLDOWN_MS)}*`,
+      `• Heist: *${cdLabel(player.lastHeist, HEIST_COOLDOWN_MS)}*`,
+      `• Luck Potion: *${hasLuckBoost(player) ? formatDuration((player.luckBoostUntil || 0) - now) : 'Inactive'}*`,
+      `• Rob Shield: *${hasRobShield(player) ? formatDuration((player.robShieldUntil || 0) - now) : 'Inactive'}*`,
+    ];
+    return { text: lines.join('\n'), handler: 'Economy' };
   }
 
   if (cmd === 'afk') {
@@ -3850,10 +3699,7 @@ async function executeBuiltInCommand(
   }
 
   if (cmd === 'roast') {
-    const mentionedTarget = source === 'baileys'
-      ? aiContext?.targetAccountIds?.map((id) => botState.players[id]).find(Boolean)?.name
-      : argStr ? findPlayerTarget(argStr.replace(/^@/, ''))?.name : undefined;
-    const target = mentionedTarget || argStr.replace(/^@/, '').trim() || player.name;
+    const target = argStr || player.name;
     if (hasGroqKey()) {
       botState.stats.totalAiCalls += 1;
       const roast = await askGroqText(
@@ -3862,14 +3708,7 @@ async function executeBuiltInCommand(
       );
       return { text: roast, handler: 'Groq AI (Roast)' };
     }
-    const roasts = [
-      `*${target}*, your pull luck is so tragic even Aqua feels sorry for your gacha deck.`,
-      `*${target}*, you're like a filler episode — everyone skips straight to the end.`,
-      `*${target}*, you have your entire life to save Gold, why gamble it all on one coinflip today?`,
-      `*${target}*, if strategy were an anime power, you'd still be waiting for your training arc.`,
-      `*${target}*, even Kazuma steals better loot than your last heist.`,
-    ];
-    return { text: `🔥 ${roasts[Math.floor(Math.random() * roasts.length)]}`, handler: 'Fun' };
+    return { text: `*${target}*, your pull luck is so tragic even Aqua feels sorry for your gacha deck.`, handler: 'Fun' };
   }
 
   // ── GAMBLE ──
@@ -4125,91 +3964,241 @@ async function executeBuiltInCommand(
     };
   }
 
-  if (cmd === 'highlow') {
-    if (player.wallet < MIN_WAGER) {
-      return { text: `You need at least *${formatGold(MIN_WAGER)}* in your wallet to play *${p}highlow*.`, handler: 'Gamble', status: 'error' };
-    }
-    const a0 = (args[0] || '').toLowerCase();
-    const a1 = (args[1] || '').toLowerCase();
-    const guessFirst = a0 === 'high' || a0 === 'low' || a0 === 'h' || a0 === 'l';
-    const rawGuess = guessFirst ? a0 : a1;
-    const rawBet = guessFirst ? args[1] : args[0];
-    const guess = rawGuess === 'high' || rawGuess === 'h' ? 'high' : rawGuess === 'low' || rawGuess === 'l' ? 'low' : null;
-    const bet = parseAmountToken(rawBet, Math.min(player.wallet, MAX_WAGER));
-    if (!guess || bet === null || bet < MIN_WAGER || bet > MAX_WAGER || bet > player.wallet) {
-      return {
-        text: `Usage: *${p}highlow <amount> <high|low>* (${MIN_WAGER}–${MAX_WAGER.toLocaleString()} Gold, wallet: ${formatGold(player.wallet)}).`,
-        handler: 'Gamble',
-        status: 'error',
-      };
-    }
-    const cardLabel = (n: number) => (n === 1 ? 'A (1)' : n === 11 ? 'J (11)' : n === 12 ? 'Q (12)' : n === 13 ? 'K (13)' : `${n}`);
-    const first = Math.floor(Math.random() * 13) + 1;
-    let next = Math.floor(Math.random() * 13) + 1;
-    const isWin = (n: number) => (guess === 'high' && n > first) || (guess === 'low' && n < first);
-    if (hasLuckBoost(player) && !isWin(next) && next !== first && Math.random() < 0.04) {
-      next = Math.floor(Math.random() * 13) + 1;
-    }
-    const tie = next === first;
-    const won = isWin(next);
-    const delta = tie ? 0 : won ? bet : -bet;
-    player.wallet += delta;
-    const xpGain = won ? 20 : 8;
-    awardXp(player, xpGain);
-    if (delta !== 0) addTransaction(player, `High-Low (${guess})`, delta);
-    return {
-      text: formatDesignERail({
-        title: '🃏 HIGH-LOW',
-        rows: [
-          { label: 'First Card', value: cardLabel(first) },
-          { label: 'Your Call', value: guess.toUpperCase() },
-          { label: 'Next Card', value: cardLabel(next), dividerAfter: true },
-          { label: 'Result', value: tie ? '🤝 Tie — wager returned' : won ? `✅ +${formatGold(bet)} (+${xpGain} XP)` : `❌ -${formatGold(bet)} (+${xpGain} XP)` },
-          { label: 'Wallet', value: formatGold(player.wallet) },
-        ],
-      }),
-      handler: 'Gamble',
-      buttons: [{ id: 'hl_again', label: `Play ${guess.toUpperCase()} (${bet})`, command: `${p}highlow ${bet} ${guess}` }],
-    };
-  }
-
-  if (cmd === 'crash') {
-    if (player.wallet < MIN_WAGER) {
-      return { text: `You need at least *${formatGold(MIN_WAGER)}* in your wallet to play *${p}crash*.`, handler: 'Gamble', status: 'error' };
-    }
-    const bet = parseAmountToken(args[0], Math.min(player.wallet, MAX_WAGER));
-    if (bet === null || bet < MIN_WAGER || bet > MAX_WAGER || bet > player.wallet) {
-      return {
-        text: `Usage: *${p}crash <amount>* (${MIN_WAGER}–${MAX_WAGER.toLocaleString()} Gold, wallet: ${formatGold(player.wallet)}).`,
-        handler: 'Gamble',
-        status: 'error',
-      };
-    }
-    const maxRoll = 1 + Math.random() * 4.5;
-    const crashMult = Number(Math.min(5.5, Math.max(1.01, Math.random() * maxRoll + (hasLuckBoost(player) ? 0.15 : 0))).toFixed(2));
-    const won = crashMult >= 2.0;
-    const profit = Math.round(bet * (crashMult - 1));
-    const delta = won ? profit : -bet;
-    player.wallet += delta;
-    const xpGain = won ? 22 : 8;
-    awardXp(player, xpGain);
-    addTransaction(player, `Crash (${crashMult}x)`, delta);
-    return {
-      text: formatDesignERail({
-        title: '🚀 GOLD CRASH',
-        rows: [
-          { label: 'Multiplier', value: `${crashMult}x`, dividerAfter: true },
-          { label: 'Outcome', value: won ? `✅ Cashed out +${formatGold(profit)} (+${xpGain} XP)` : `💥 Crashed! -${formatGold(bet)} (+${xpGain} XP)` },
-          { label: 'Wallet', value: formatGold(player.wallet) },
-        ],
-        footer: 'Target 2.00x+ to cash out profit',
-      }),
-      handler: 'Gamble',
-      buttons: [{ id: 'crash_again', label: `Launch 🪙 ${bet}`, command: `${p}crash ${bet}` }],
-    };
-  }
-
   // ── GAMES ──
+  if (cmd === 'games') {
+    return {
+      text: [
+        '*🎮 GAME ROOM*',
+        '',
+        '*Play with the whole group*',
+        `• *Mafia* — ${p}mafia start`,
+        `• *Hot Potato* — ${p}hotpotato start`,
+        `• *Word Chain* — ${p}wcg`,
+        `• *Anime Trivia* — ${p}aquiz`,
+        '',
+        '*Solo games*',
+        `• *Blackjack* — ${p}bj`,
+        `• *Connect 4* — ${p}c4`,
+        '',
+        `Use *${p}menu games* for the full command list.`,
+      ].join('\n'),
+      handler: 'Games',
+    };
+  }
+
+  if (cmd === 'mafia') {
+    const action = (args[0] || 'status').toLowerCase();
+    const groupId = aiContext?.groupId;
+    const senderJid = aiContext?.reactionSenderJid || '';
+    const belongs = (member: MafiaPlayer) => member.id === player.id || aiContext?.senderAccountIds?.includes(member.id) || (senderJid && member.jid === senderJid);
+    const gameEntry = groupId
+      ? [groupId, botState.activeMafia[groupId]] as const
+      : Object.entries(botState.activeMafia).find(([, game]) => game.phase !== 'ended' && game.players.some(belongs));
+    const gameKey = gameEntry?.[0];
+    const game = gameEntry?.[1];
+    if (game) {
+      game.hostMode ||= 'player';
+      game.targetPlayers ||= 7;
+    }
+    const findTarget = (current: MafiaGame, raw: string) => {
+      const living = alive(current);
+      const mentioned = aiContext?.targetAccountIds?.map(id => living.find(member => member.id === id)).find(Boolean);
+      if (mentioned) return mentioned;
+      const number = Number(raw);
+      if (Number.isInteger(number) && number >= 1 && number <= current.players.length) {
+        const seated = current.players[number - 1];
+        return seated?.alive ? seated : undefined;
+      }
+      const lowered = raw.trim().toLowerCase();
+      return living.find(member => member.name.toLowerCase() === lowered);
+    };
+    const launchGame = (current: MafiaGame): BotReplyPayload => {
+      const shuffled = [...current.players].sort(() => Math.random() - 0.5);
+      const mafiaCount = Math.max(1, Math.floor(shuffled.length / 4));
+      shuffled.forEach((member, index) => { member.role = index < mafiaCount ? 'mafia' : index === mafiaCount ? 'doctor' : index === mafiaCount + 1 ? 'detective' : 'civilian'; member.alive = true; });
+      current.phase = 'night'; current.rolesPending = source === 'baileys'; current.deadline = Date.now() + 60_000; current.round = 1; current.night = {}; current.votes = {};
+      const mafiaMembers = current.players.filter(member => member.role === 'mafia');
+      const mafiaNames = mafiaMembers.map(member => tag(member)).join(', ');
+      const allPlayerMentions = mentionsFor(...current.players);
+      const privateMessages = current.players.filter(member => member.jid).map(member => {
+        const instruction = member.role === 'mafia' ? `🔪 The town trusts you. That will be its undoing.\n\nYour team: *${mafiaNames}*\n\nAt night DM: *${p}mafia kill <number>*`
+          : member.role === 'doctor' ? `🩺 While the town sleeps, one life rests in your hands.\n\nAt night DM: *${p}mafia save <number>*`
+          : member.role === 'detective' ? `🔎 Lies leave traces. Follow them before the Mafia finds you.\n\nAt night DM: *${p}mafia inspect <number>*`
+          : '🏘️ You have no weapon but your voice. Watch carefully, discuss, and vote during the day.';
+        return { jid: member.jid, text: `*🎭 YOUR MAFIA ROLE*\n\nRole: *${member.role.toUpperCase()}*\n\n${instruction}\n\n*Living players — permanent seat numbers*\n${roster(current, true)}\n\nKeep your role secret.`, mentions: member.role === 'mafia' ? mentionsFor(...mafiaMembers, ...current.players) : allPlayerMentions };
+      });
+      const humanHost = current.players.find(member => member.id === current.hostId);
+      return {
+        text: `*🎭 MAFIA BEGINS*\n\nThe town gates close. Among the innocent, killers exchange silent glances. Trust nobody.\n\nHost: *${current.hostMode === 'bot' ? 'Pieck (automatic)' : tag(humanHost)}*\n\nRoles are being delivered privately to *${current.players.length} players*...`,
+        mentions: allPlayerMentions,
+        privateMessages,
+        handler: 'Mafia',
+        followUp: {
+          text: `🌙 The final lantern goes out. Somewhere in the darkness, the Mafia begins to move.\n\n*NIGHT 1*\n\n*Living players — permanent seat numbers*\n${roster(current, true)}\n\nThe group is now closed. Special roles have *60 seconds* to DM Pieck using their target's permanent seat number.`,
+          mentions: allPlayerMentions,
+          groupMode: 'announcement',
+          handler: 'Mafia',
+        },
+      };
+    };
+
+    if (action === 'start') {
+      if (chatMode !== 'group' || !groupId) return { text: 'Start Mafia inside a group chat.', handler: 'Mafia', status: 'error' };
+      if (botState.activeMafia[groupId] && botState.activeMafia[groupId].phase !== 'ended') return { text: `A Mafia game already exists. Use *${p}mafia status*.`, handler: 'Mafia', status: 'error' };
+      if (Object.entries(botState.activeMafia).some(([key, other]) => key !== groupId && other.phase !== 'ended' && other.players.some(belongs))) return {text: 'You are already playing Mafia in another group.', handler: 'Mafia', status: 'error'};
+      if (!args[1]) return { text: `*🎭 CHOOSE A MAFIA HOST*\n\n*1. Pieck hosts*\n${p}mafia start bot [7–20]\nPieck starts and advances the game automatically.\n\n*2. A player hosts*\n${p}mafia start player\nThe lobby creator controls each phase.`, handler: 'Mafia' };
+      const requestedMode = args[1].toLowerCase();
+      if (!['bot', 'player'].includes(requestedMode)) return { text: `Choose a host mode:\n\n*${p}mafia start bot [7–20]*\nPieck runs the game automatically.\n\n*${p}mafia start player*\nThe lobby creator controls the phases.`, handler: 'Mafia', status: 'error' };
+      const requestedSize = Number(args[2]);
+      const targetPlayers = requestedMode === 'bot' && Number.isInteger(requestedSize) ? Math.max(7, Math.min(20, requestedSize)) : 7;
+      botState.activeMafia[groupId] = { hostId: player.id, hostMode: requestedMode as 'bot' | 'player', targetPlayers, phase: 'lobby', deadline: Date.now() + 300_000, expiresAt: Date.now() + 3_600_000, round: 0, players: [{ id: player.id, name: player.name, jid: senderJid, role: 'civilian', alive: true }], night: {}, votes: {} };
+      const modeText = requestedMode === 'bot'
+        ? `Pieck will start automatically at *${targetPlayers} players* and control every phase.`
+        : `${tag(botState.activeMafia[groupId].players[0])} is the player host and starts with *${p}mafia begin*.`;
+      return { text: `*🎭 MAFIA LOBBY*\n\nHost mode: *${requestedMode === 'bot' ? 'PIECK' : 'PLAYER'}*\n\n${modeText}\n\nUse *${p}mafia join* to enter.\nMinimum: *7 players*\nLobby closes in *5 minutes*.`, mentions: mentionsFor(...botState.activeMafia[groupId].players), handler: 'Mafia' };
+    }
+    if (!game || !gameKey) return { text: `No Mafia game is active. Start one with *${p}mafia start* in a group.`, handler: 'Mafia', status: 'error' };
+    if (action === 'join') {
+      if (game.players.some(belongs)) return { text: "You've already joined this game.", handler: 'Mafia', status: 'error' };
+      if (chatMode !== 'group' || game.phase !== 'lobby') return { text: 'You can only join an open group lobby.', handler: 'Mafia', status: 'error' };
+      if (Object.entries(botState.activeMafia).some(([key, other]) => key !== groupId && other.phase !== 'ended' && other.players.some(belongs))) return {text: 'You are already playing Mafia in another group.', handler: 'Mafia', status: 'error'};
+      game.players.push({ id: player.id, name: player.name, jid: senderJid, role: 'civilian', alive: true });
+      if (game.hostMode === 'bot' && game.players.length >= game.targetPlayers) return launchGame(game);
+      const joined = game.players.at(-1);
+      return { text: `✅ *${tag(joined)} joined Mafia.*\n\nPlayers: *${game.players.length}*\n\n${roster(game)}`, mentions: mentionsFor(...game.players), handler: 'Mafia' };
+    }
+    if (action === 'begin') {
+      if (chatMode !== 'group' || game.phase !== 'lobby') return { text: 'The lobby is not ready to begin.', handler: 'Mafia', status: 'error' };
+      if (game.hostMode === 'bot') return { text: `Pieck is hosting. The game starts automatically at *${game.targetPlayers} players* (${game.players.length}/${game.targetPlayers}).`, handler: 'Mafia' };
+      if (game.hostId !== player.id && !aiContext?.senderAccountIds?.includes(game.hostId)) return { text: 'Only the lobby host can begin.', handler: 'Mafia', status: 'error' };
+      if (game.players.length < 7) return { text: `Mafia needs at least *7 players*. Current: *${game.players.length}*.`, handler: 'Mafia', status: 'error' };
+      return launchGame(game);
+    }
+    if (action === 'status') {
+      const role = game.players.find(member => member.id === player.id || (senderJid && member.jid === senderJid));
+      const privateRole = chatMode === 'dm' && role ? `\n\nYour role: *${role.role.toUpperCase()}*` : '';
+      const humanHost = game.players.find(member => member.id === game.hostId);
+      const hostLabel = game.hostMode === 'bot' ? 'Pieck (automatic)' : tag(humanHost);
+      return { text: `*🎭 MAFIA STATUS*\n\nHost: *${hostLabel}*\nPhase: *${game.phase.toUpperCase()}*\nRound: *${game.round}*\nAlive: *${alive(game).length}/${game.players.length}*${privateRole}\n\n*Permanent seat numbers*\n${roster(game)}`, mentions: mentionsFor(...game.players), handler: 'Mafia' };
+    }
+    if (['kill', 'save', 'inspect'].includes(action)) {
+      if (chatMode !== 'dm') return { text: 'Night actions are secret. DM this command directly to me.', handler: 'Mafia', status: 'error' };
+      if (game.rolesPending) return { text: 'Wait until Pieck announces Night in the group.', handler: 'Mafia', status: 'error' };
+      if (game.deadline && Date.now() >= game.deadline) return { text: 'The night timer has expired. Wait for dawn.', handler: 'Mafia', status: 'error' };
+      if (game.phase !== 'night') return { text: 'Night actions are only available during the night phase.', handler: 'Mafia', status: 'error' };
+      const actor = game.players.find(member => belongs(member) && member.alive);
+      if (!actor) return { text: 'You are not an active living player.', handler: 'Mafia', status: 'error' };
+      const requiredRole: MafiaRole = action === 'kill' ? 'mafia' : action === 'save' ? 'doctor' : 'detective';
+      if (actor.role !== requiredRole) return { text: 'That action does not belong to your role.', handler: 'Mafia', status: 'error' };
+      const target = findTarget(game, args.slice(1).join(' '));
+      if (!target) return { text: `Choose a living player by their permanent seat number.\n\n${roster(game, true)}`, mentions: mentionsFor(...alive(game)), handler: 'Mafia', status: 'error' };
+      if (action === 'kill' && target.role === 'mafia') return { text: 'The Mafia cannot target a teammate.', handler: 'Mafia', status: 'error' };
+      if (game.night[action as 'kill' | 'save' | 'inspect']) return {text: 'That night action is already locked.', handler: 'Mafia', status: 'error'};
+      if (action === 'kill') game.night.kill = target.id;
+      if (action === 'save') game.night.save = target.id;
+      if (action === 'inspect') game.night.inspect = target.id;
+      const inspected = action === 'inspect' ? `\n\n🔎 You search the records and follow the clues.\nResult: *${tag(target)} is ${target.role === 'mafia' ? 'MAFIA' : 'NOT MAFIA'}*.` : '';
+      const livingRoles = new Set(alive(game).map(member => member.role));
+      const requiredDone = Boolean(
+        game.night.kill &&
+        (!livingRoles.has('doctor') || game.night.save) &&
+        (!livingRoles.has('detective') || game.night.inspect)
+      );
+      const groupMessages = requiredDone ? [{ jid: gameKey, text: resolveNight(game), mentions: mentionsFor(...game.players), groupMode: 'not_announcement' as const }] : undefined;
+      const actionScene = action === 'kill'
+        ? `🔪 Your target is chosen. The shadows close around *${tag(target)}*.`
+        : action === 'save'
+          ? `🩺 You hurry through the sleeping town to protect *${tag(target)}*.`
+          : `🔎 You quietly begin investigating *${tag(target)}*.`;
+      return { text: `${actionScene}${inspected}\n\n✅ Your secret action is locked. Wait for the other roles.`, mentions: mentionsFor(target), groupMessages, handler: 'Mafia' };
+    }
+    if (action === 'vote') {
+      if (game.phase === 'day' && game.deadline && Date.now() >= game.deadline) return { text: 'Voting has closed. Wait for the verdict.', handler: 'Mafia', status: 'error' };
+      if (chatMode !== 'group' || game.phase !== 'day') return { text: 'Voting happens in the group during the day.', handler: 'Mafia', status: 'error' };
+      const voter = game.players.find(member => belongs(member) && member.alive);
+      if (!voter) return { text: 'Only living players can vote.', handler: 'Mafia', status: 'error' };
+      const target = findTarget(game, args.slice(1).join(' '));
+      if (!target) return { text: `Choose a living player by their permanent seat number.\n\n${roster(game, true)}`, mentions: mentionsFor(...alive(game)), handler: 'Mafia', status: 'error' };
+      game.votes[voter.id] = target.id;
+      const votesCast = alive(game).filter(member => game.votes[member.id]).length;
+      if (votesCast >= alive(game).length) return resolveMafiaVote(game);
+      return { text: `🗳️ *${tag(voter)}* voted for *${tag(target)}*.\n\nVotes cast: *${votesCast}/${alive(game).length}*`, mentions: mentionsFor(voter, target), handler: 'Mafia' };
+    }
+    if (action === 'next') {
+      if (game.hostMode === 'bot') return { text: 'Pieck is hosting and advances phases automatically.', handler: 'Mafia' };
+      if (game.hostId !== player.id && !aiContext?.senderAccountIds?.includes(game.hostId)) return { text: 'Only the host can advance the phase.', handler: 'Mafia', status: 'error' };
+      if (game.rolesPending) return { text: 'Wait for Night to begin.', handler: 'Mafia', status: 'error' };
+      if (game.phase === 'night') {
+        const result = resolveNight(game);
+        if (chatMode === 'dm') return {text: 'Dawn announced in the group.', handler: 'Mafia', groupMessages: [{jid: gameKey, text: result, mentions: mentionsFor(...game.players), groupMode: 'not_announcement'}]};
+        return { text: result, mentions: mentionsFor(...game.players), groupMode: 'not_announcement', handler: 'Mafia' };
+      }
+      if (game.phase === 'day') return { text: 'Voting remains open for 3 minutes or until everyone votes.', handler: 'Mafia', status: 'error' };
+    }
+    if (action === 'stop' || action === 'end') {
+      const staff = ['owner', 'admin', 'moderator'].includes(aiContext?.senderRole || player.role);
+      const mayStop = game.hostId === player.id || aiContext?.senderAccountIds?.includes(game.hostId) || staff;
+      if (!mayStop) return { text: 'Only the lobby host or group staff can stop this game.', handler: 'Mafia', status: 'error' };
+      markMafiaReopen(gameKey);
+      delete botState.activeMafia[gameKey];
+      const ended = '🛑 Mafia game ended. The town gates reopen and everyone may speak.';
+      if (chatMode === 'dm') return {text: 'Mafia game ended in the group.', handler: 'Mafia', groupMessages: [{jid: gameKey, text: ended, groupMode: 'not_announcement'}]};
+      return { text: ended, groupMode: 'not_announcement', handler: 'Mafia' };
+    }
+    return { text: `*Mafia commands*\n\n${p}mafia start bot [7–20]\n${p}mafia start player\n${p}mafia join / status\n${p}mafia vote <number>\n\nPlayer-hosted: ${p}mafia begin / next\nEnd: ${p}mafia stop / end (host or staff)\n\nNight: 60 seconds · Voting: 3 minutes.\nNight roles receive their private DM commands.`, handler: 'Mafia' };
+  }
+
+  if (cmd === 'hotpotato' || cmd === 'potato') {
+    const groupId = aiContext?.groupId;
+    if (chatMode !== 'group' || !groupId) return { text: 'Hot Potato is a group game.', handler: 'Hot Potato', status: 'error' };
+    const action = (args[0] || 'status').toLowerCase();
+    let game = botState.activeHotPotato[groupId];
+    const list = () => potatoList(game);
+    if (action === 'start') {
+      if (game) return { text: `A Hot Potato game already exists. Use *${p}hotpotato status*.`, handler: 'Hot Potato', status: 'error' };
+      game = botState.activeHotPotato[groupId] = { hostId: player.id, phase: 'lobby', deadline: Date.now() + 300_000, expiresAt: Date.now() + 900_000, players: [{ id: player.id, name: player.name, jid: aiContext?.reactionSenderJid || '', alive: true }], passesLeft: 0, round: 0 };
+      return { text: `*🥔 HOT POTATO LOBBY*\n\nUse *${p}hotpotato join* to enter.\nMinimum: *3 players*\nLobby: *5 minutes*\n\nHost starts with *${p}hotpotato begin*.`, handler: 'Hot Potato' };
+    }
+    if (!game) return { text: `No game is active. Use *${p}hotpotato start*.`, handler: 'Hot Potato', status: 'error' };
+    if (action === 'join') {
+      if (game.players.some(member => member.id === player.id || aiContext?.senderAccountIds?.includes(member.id) || (aiContext?.reactionSenderJid && member.jid === aiContext.reactionSenderJid))) return { text: "You've already joined this game.", handler: 'Hot Potato', status: 'error' };
+      if (game.phase !== 'lobby') return { text: 'This round already started.', handler: 'Hot Potato', status: 'error' };
+      game.players.push({ id: player.id, name: player.name, jid: aiContext?.reactionSenderJid || '', alive: true });
+      const joined = game.players.find(member => member.id === player.id);
+      return { text: `✅ *${potatoTag(joined)} joined.*\n\n${list()}`, mentions: potatoMentions(...game.players), handler: 'Hot Potato' };
+    }
+    if (action === 'begin') {
+      if (game.hostId !== player.id && !aiContext?.senderAccountIds?.includes(game.hostId)) return { text: 'Only the host can begin.', handler: 'Hot Potato', status: 'error' };
+      if (game.phase !== 'lobby') return { text: 'The game has already started.', handler: 'Hot Potato', status: 'error' };
+      if (game.players.length < 3) return { text: `At least *3 players* are needed. Current: *${game.players.length}*.`, handler: 'Hot Potato', status: 'error' };
+      game.phase = 'playing'; game.deadline = Date.now() + 10_000; game.round = 1; game.passesLeft = 3 + Math.floor(Math.random() * 4);
+      game.holderId = game.players[Math.floor(Math.random() * game.players.length)].id;
+      const holder = game.players.find(member => member.id === game.holderId)!;
+      return { text: `*🥔 HOT POTATO — ROUND 1*\n\nThe potato starts with *${potatoTag(holder)}*.\n\nPass it with *${p}hotpotato pass <number>* within *10 seconds*.\n\n${list()}`, mentions: potatoMentions(...game.players), handler: 'Hot Potato' };
+    }
+    if (action === 'pass') {
+      if (game.phase !== 'playing' || (game.holderId !== player.id && !aiContext?.senderAccountIds?.includes(game.holderId || ''))) return { text: 'You are not holding the potato.', handler: 'Hot Potato', status: 'error' };
+      if (game.deadline && Date.now() >= game.deadline) return explodePotato(groupId, game, 'Time ran out.');
+      const living = game.players.filter(member => member.alive && member.id !== game.holderId);
+      const n = Number(args[1]);
+      const seatedTarget = Number.isInteger(n) ? game.players[n - 1] : undefined;
+      const mentioned = living.find(member => aiContext?.targetAccountIds?.includes(member.id));
+      const target = mentioned || (seatedTarget?.alive ? seatedTarget : living.find(member => member.name.toLowerCase() === args.slice(1).join(' ').toLowerCase()));
+      if (!target || target.id === game.holderId) return { text: `Choose another living player by number or tag.\n\n${list()}`, mentions: potatoMentions(...game.players), handler: 'Hot Potato', status: 'error' };
+      const passer = game.players.find(member => member.id === game.holderId);
+      game.holderId = target.id; game.passesLeft -= 1; game.deadline = Date.now() + 10_000;
+      if (game.passesLeft > 0) return { text: `🥔 *${potatoTag(passer)} passed the potato to ${potatoTag(target)}!*\n\n${potatoTag(target)}, pass within *10 seconds*!`, mentions: potatoMentions(passer, target), handler: 'Hot Potato' };
+      return explodePotato(groupId, game, '');
+    }
+    if (action === 'stop' || action === 'end') {
+      if (game.hostId !== player.id && !aiContext?.senderAccountIds?.includes(game.hostId) && (aiContext?.senderRole || player.role) !== 'owner') return { text: 'Only the host or bot owner can end the game.', handler: 'Hot Potato', status: 'error' };
+      delete botState.activeHotPotato[groupId];
+      return { text: '🛑 Hot Potato ended.', handler: 'Hot Potato' };
+    }
+    const holder = game.players.find(member => member.id === game.holderId);
+    return { text: `*🥔 HOT POTATO*\n\nPhase: *${game.phase.toUpperCase()}*\nRound: *${game.round}*\n\n${list()}\n\n${game.phase === 'lobby' ? `${p}hotpotato join` : `Current holder: *${potatoTag(holder)}*`}`, mentions: potatoMentions(...game.players), handler: 'Hot Potato' };
+  }
+
   if (cmd === 'aquiz') {
     const scope = aiContext?.groupId
       ? `group:${aiContext.groupId}`
@@ -4331,15 +4320,17 @@ async function executeBuiltInCommand(
 
   if (cmd === 'wcg') {
     const words = ['naruto', 'otaku', 'uchiha', 'akira', 'ramen', 'neko', 'okabe', 'elric', 'clannad', 'dazai'];
-    if (!botState.activeWordChain[player.id] || argStr.toLowerCase() === 'reset') {
-      botState.activeWordChain[player.id] = { lastWord: 'anime', used: ['anime'], score: 0 };
+    const scope = aiContext?.groupId ? `group:${aiContext.groupId}` : `player:${player.id}`;
+    if (!botState.activeWordChain[scope] || argStr.toLowerCase() === 'reset') {
+      botState.activeWordChain[scope] = { lastWord: 'anime', used: ['anime'], score: 0 };
       return {
         text: `*🔤 Word Chain Started!*\nStarting word: *ANIME*\nReply with *${p}wcg <word starting with E>*`,
         handler: 'Word Chain',
       };
     }
-    const wc = botState.activeWordChain[player.id];
+    const wc = botState.activeWordChain[scope];
     if (!argStr) return { text: `Last word: *${wc.lastWord}*. Streak: ${wc.score}. Use *${p}wcg <word>* or *${p}wcg reset*.`, handler: 'Word Chain' };
+    if (aiContext?.groupId && wc.lastPlayerId === player.id) return { text: 'Let someone else play the next word.', handler: 'Word Chain', status: 'error' };
     const next = argStr.toLowerCase();
     if (!/^[a-z]{2,40}$/.test(next) || wc.used.includes(next)) {
       return { text: 'Enter one unused word with 2–40 letters.', handler: 'Word Chain', status: 'error' };
@@ -4354,282 +4345,13 @@ async function executeBuiltInCommand(
     const botPick = words.find((w) => w.startsWith(replyStart) && !wc.used.includes(w)) || `${replyStart}ren`;
     wc.lastWord = botPick;
     wc.used.push(botPick);
+    wc.lastPlayerId = player.id;
     player.wallet += 120;
     awardXp(player, 20);
     addTransaction(player, `Word Chain (${next})`, 120);
     return {
       text: `✅ Nice! *${next}* (+${formatGold(120)}, +20 XP)\n${botState.config.botName} plays: *${botPick.toUpperCase()}*\nNext letter: *${botPick.slice(-1).toUpperCase()}* (Streak: ${wc.score})`,
       handler: 'Word Chain',
-    };
-  }
-
-  if (cmd === 'hangman') {
-    const games = botState.activeHangman ??= {};
-    const words = [
-      'pieck', 'frieren', 'naruto', 'akatsuki', 'shinobi', 'alchemist', 'dragon',
-      'wizard', 'castle', 'treasure', 'galaxy', 'crystal', 'diamond', 'adventure',
-      'butterfly', 'pokemon', 'phantom', 'eclipse', 'valkyrie', 'survey',
-    ];
-    const renderWord = (word: string, guessed: string[]) =>
-      word.split('').map((ch) => (guessed.includes(ch) ? ch.toUpperCase() : '_')).join(' ');
-
-    if (!games[player.id] || argStr.toLowerCase() === 'reset') {
-      const word = words[Math.floor(Math.random() * words.length)];
-      games[player.id] = { word, guessed: [], lives: 6 };
-      return {
-        text: formatDesignERail({
-          title: '🎯 HANGMAN',
-          rows: [
-            { label: 'Word', value: renderWord(word, []) },
-            { label: 'Lives', value: '❤️ 6 / 6' },
-          ],
-          footer: `Guess a letter: ${p}hangman <letter>`,
-        }),
-        handler: 'Mini-Game',
-      };
-    }
-
-    const game = games[player.id];
-    if (!argStr) {
-      return {
-        text: formatDesignERail({
-          title: '🎯 HANGMAN',
-          rows: [
-            { label: 'Word', value: renderWord(game.word, game.guessed) },
-            { label: 'Lives', value: `❤️ ${game.lives} / 6` },
-            { label: 'Guessed', value: game.guessed.join(', ') || 'None' },
-          ],
-          footer: `Guess a letter: ${p}hangman <letter> or ${p}hangman reset`,
-        }),
-        handler: 'Mini-Game',
-      };
-    }
-
-    const guess = argStr.trim().toLowerCase();
-    if (!/^[a-z]+$/.test(guess) || (guess.length !== 1 && guess.length !== game.word.length)) {
-      return {
-        text: `Enter one letter (*a–z*) or guess the full ${game.word.length}-letter word. Usage: *${p}hangman <letter>*`,
-        handler: 'Mini-Game',
-        status: 'error',
-      };
-    }
-
-    if (guess.length === game.word.length) {
-      if (guess === game.word) {
-        delete games[player.id];
-        player.wallet += 350;
-        awardXp(player, 35);
-        addTransaction(player, `Hangman Win (${game.word})`, 350);
-        return {
-          text: `🎉 *Hangman Won!*\nThe word was *${game.word.toUpperCase()}*!\nReward: *+${formatGold(350)}* & *+35 XP*`,
-          handler: 'Mini-Game',
-        };
-      }
-      game.lives -= 1;
-      if (game.lives <= 0) {
-        const revealed = game.word;
-        delete games[player.id];
-        awardXp(player, 10);
-        return {
-          text: `💀 *Game Over!* The word was *${revealed.toUpperCase()}*. (+10 XP)\nPlay again with *${p}hangman*`,
-          handler: 'Mini-Game',
-        };
-      }
-      return {
-        text: `❌ *${guess.toUpperCase()}* is not the word!\n${renderWord(game.word, game.guessed)}\n❤️ Lives: *${game.lives}/6*`,
-        handler: 'Mini-Game',
-      };
-    }
-
-    if (game.guessed.includes(guess)) {
-      return { text: `You already guessed *"${guess}"*! Try another letter.`, handler: 'Mini-Game', status: 'error' };
-    }
-    game.guessed.push(guess);
-    if (!game.word.includes(guess)) {
-      game.lives -= 1;
-      if (game.lives <= 0) {
-        const revealed = game.word;
-        delete games[player.id];
-        awardXp(player, 10);
-        return {
-          text: `💀 *Game Over!* The word was *${revealed.toUpperCase()}*. (+10 XP)\nPlay again with *${p}hangman*`,
-          handler: 'Mini-Game',
-        };
-      }
-    }
-
-    const masked = renderWord(game.word, game.guessed);
-    if (!masked.includes('_')) {
-      const wonWord = game.word;
-      delete games[player.id];
-      player.wallet += 350;
-      awardXp(player, 35);
-      addTransaction(player, `Hangman Win (${wonWord})`, 350);
-      return {
-        text: `🎉 *Hangman Won!*\nWord: *${wonWord.toUpperCase()}*\nReward: *+${formatGold(350)}* & *+35 XP*`,
-        handler: 'Mini-Game',
-      };
-    }
-
-    return {
-      text: formatDesignERail({
-        title: '🎯 HANGMAN',
-        rows: [
-          { label: 'Word', value: masked },
-          { label: 'Lives', value: `❤️ ${game.lives} / 6` },
-          { label: 'Guessed', value: game.guessed.join(', ') },
-        ],
-        footer: `Guess next letter: ${p}hangman <letter>`,
-      }),
-      handler: 'Mini-Game',
-    };
-  }
-
-  if (cmd === 'riddle') {
-    const scope = aiContext?.groupId ? `group:${aiContext.groupId}` : `${source}:${chatMode}:${player.id}`;
-    const riddles = botState.activeRiddles ??= {};
-    const bank = [
-      { q: 'I speak without a mouth and hear without ears. I have no body, but I come alive with the wind. What am I?', a: 'echo' },
-      { q: 'The more of them you take, the more you leave behind. What are they?', a: 'footsteps' },
-      { q: 'What has keys but no locks, space but no room, and you can enter but cannot go inside?', a: 'keyboard' },
-      { q: 'What gets wetter the more it dries?', a: 'towel' },
-      { q: 'I have cities, but no houses. I have mountains, but no trees. I have water, but no fish. What am I?', a: 'map' },
-      { q: 'I follow you everywhere during the day, yet vanish in complete darkness. What am I?', a: 'shadow' },
-      { q: 'What has hands, a face, and runs all day without moving an inch?', a: 'clock' },
-      { q: 'What breaks the moment you say its name?', a: 'silence' },
-    ];
-
-    const lower = argStr.trim().toLowerCase();
-    if (!lower || lower === 'new' || lower === 'skip') {
-      const picked = (!lower && riddles[scope]) ? riddles[scope] : (() => {
-        const r = bank[Math.floor(Math.random() * bank.length)];
-        riddles[scope] = { q: r.q, a: r.a, reward: 400 };
-        return riddles[scope];
-      })();
-      return {
-        text: `*🤔 Riddle Challenge*\n${picked.q}\n\nReward: *${formatGold(picked.reward)}* + *+40 XP*\nAnswer with *${p}riddle <answer>* (or *${p}riddle skip*)`,
-        handler: 'Mini-Game',
-      };
-    }
-
-    const active = riddles[scope];
-    if (!active) {
-      return { text: `Start a riddle first with *${p}riddle*!`, handler: 'Mini-Game', status: 'error' };
-    }
-    const cleaned = lower.replace(/^(a|an|the)\s+/i, '').trim();
-    if (cleaned === active.a || cleaned.includes(active.a)) {
-      delete riddles[scope];
-      player.wallet += active.reward;
-      awardXp(player, 40);
-      addTransaction(player, 'Riddle Solved', active.reward);
-      return {
-        text: `🎉 *Correct!* The answer was *${active.a}*!\n*${player.name}* won *+${formatGold(active.reward)}* & *+40 XP*!`,
-        handler: 'Mini-Game',
-        buttons: [{ id: 'next_riddle', label: 'Next Riddle', command: `${p}riddle` }],
-      };
-    }
-    return {
-      text: `❌ Not quite! Hint: *${active.a.length} letters* starting with *${active.a[0].toUpperCase()}*. Try *${p}riddle <answer>* or *${p}riddle skip*.`,
-      handler: 'Mini-Game',
-    };
-  }
-
-  if (cmd === 'mathquiz') {
-    const scope = aiContext?.groupId ? `group:${aiContext.groupId}` : `${source}:${chatMode}:${player.id}`;
-    const quizzes = botState.activeMathQuizzes ??= {};
-    const lower = argStr.trim().toLowerCase();
-
-    if (!lower || lower === 'new' || lower === 'skip') {
-      const q = (!lower && quizzes[scope]) ? quizzes[scope] : (() => {
-        const ops = ['+', '-', '*'] as const;
-        const op = ops[Math.floor(Math.random() * ops.length)];
-        const a = op === '*' ? Math.floor(Math.random() * 17) + 2 : Math.floor(Math.random() * 45) + 5;
-        const b = op === '*' ? Math.floor(Math.random() * 14) + 2 : Math.floor(Math.random() * 45) + 5;
-        const ans = op === '+' ? a + b : op === '-' ? a - b : a * b;
-        quizzes[scope] = { q: `${a} ${op} ${b}`, a: ans, reward: 300 };
-        return quizzes[scope];
-      })();
-      return {
-        text: `*🔢 Math Quiz*\nWhat is *${q.q}*?\n\nReward: *${formatGold(q.reward)}* + *+30 XP*\nAnswer with *${p}mathquiz <number>*`,
-        handler: 'Mini-Game',
-      };
-    }
-
-    const active = quizzes[scope];
-    if (!active) {
-      return { text: `Start a math challenge first with *${p}mathquiz*!`, handler: 'Mini-Game', status: 'error' };
-    }
-    if (!/^-?\d+$/.test(argStr.trim())) {
-      return { text: `Enter a whole number answer, e.g. *${p}mathquiz 42*.`, handler: 'Mini-Game', status: 'error' };
-    }
-    const guess = Number.parseInt(argStr.trim(), 10);
-    if (guess === active.a) {
-      delete quizzes[scope];
-      player.wallet += active.reward;
-      awardXp(player, 30);
-      addTransaction(player, `Math Quiz (${active.q})`, active.reward);
-      return {
-        text: `🎉 *Correct!* ${active.q} = *${active.a}*\n*${player.name}* won *+${formatGold(active.reward)}* & *+30 XP*!`,
-        handler: 'Mini-Game',
-        buttons: [{ id: 'next_math', label: 'Next Question', command: `${p}mathquiz` }],
-      };
-    }
-    return {
-      text: `❌ Wrong! Try *${p}mathquiz <answer>* again or *${p}mathquiz skip*.`,
-      handler: 'Mini-Game',
-    };
-  }
-
-  if (cmd === 'guessnumber') {
-    const games = botState.activeGuessNumber ??= {};
-    const lower = argStr.trim().toLowerCase();
-    if (!games[player.id] || lower === 'reset') {
-      games[player.id] = { number: Math.floor(Math.random() * 100) + 1, attempts: 0 };
-      return {
-        text: `*🔢 Guess the Number!*\nI picked a secret number between *1 and 100*.\nYou have *7 attempts*!\n\nGuess with *${p}gn <number>*`,
-        handler: 'Mini-Game',
-      };
-    }
-    const game = games[player.id];
-    if (!lower) {
-      return {
-        text: `*🔢 Guess the Number*\nAttempts left: *${7 - game.attempts}/7*\nSend *${p}gn <1-100>* or *${p}gn reset*.`,
-        handler: 'Mini-Game',
-      };
-    }
-    if (!/^\d+$/.test(lower)) {
-      return { text: `Usage: *${p}gn <1-100>*`, handler: 'Mini-Game', status: 'error' };
-    }
-    const guess = Number.parseInt(lower, 10);
-    if (guess < 1 || guess > 100) {
-      return { text: `Pick a number between *1* and *100*.`, handler: 'Mini-Game', status: 'error' };
-    }
-    game.attempts += 1;
-    if (guess === game.number) {
-      const reward = Math.max(200, 600 - (game.attempts - 1) * 50);
-      delete games[player.id];
-      player.wallet += reward;
-      awardXp(player, 35);
-      addTransaction(player, 'Guess Number Win', reward);
-      return {
-        text: `🎉 *Spot on!* The number was *${guess}* (solved in ${game.attempts} ${game.attempts === 1 ? 'try' : 'tries'})!\nWon *+${formatGold(reward)}* & *+35 XP*!`,
-        handler: 'Mini-Game',
-        buttons: [{ id: 'gn_again', label: 'Play Again', command: `${p}gn` }],
-      };
-    }
-    if (game.attempts >= 7) {
-      const answer = game.number;
-      delete games[player.id];
-      awardXp(player, 10);
-      return {
-        text: `💀 *Out of attempts!* The number was *${answer}*. (+10 XP)\nPlay again with *${p}gn*`,
-        handler: 'Mini-Game',
-      };
-    }
-    const hint = guess < game.number ? '📈 Higher!' : '📉 Lower!';
-    return {
-      text: `${hint} (Guess: *${guess}* · *${7 - game.attempts}* attempts left)`,
-      handler: 'Mini-Game',
     };
   }
 
@@ -4712,128 +4434,15 @@ async function executeBuiltInCommand(
 
   // ── FUN (SFW) ──
   if (cmd === 'ship') {
-    const mentioned = source === 'baileys'
-      ? (aiContext?.targetAccountIds || []).map((id) => botState.players[id]?.name).filter(Boolean) as string[]
-      : [];
-    const parts = argStr.replace(/@\S+/g, '').split(/\s+/).filter(Boolean);
-    const a = mentioned[0] || parts[0] || player.name;
-    const b = mentioned[1] || (mentioned[0] ? player.name : parts[1]) || botState.config.botName;
+    const parts = argStr.split(/\s+/).filter(Boolean);
+    const a = parts[0] || player.name;
+    const b = parts[1] || botState.config.botName;
     const pct = ((a.length * 17 + b.length * 31) % 101);
     const bar = '█'.repeat(Math.round(pct / 10)) + '░'.repeat(10 - Math.round(pct / 10));
-    const verdict = pct > 80 ? '🔥 Canon endgame pair!' : pct > 60 ? '💕 Strong chemistry!' : pct > 40 ? '🙂 Could work!' : '😬 Better as rivals...';
     return {
-      text: `*💘 Anime Ship Meter*\n*${a}* × *${b}*\n[${bar}] *${pct}%*\n${verdict}`,
+      text: `*💘 Anime Ship Meter*\n*${a}* × *${b}*\n[${bar}] *${pct}%*`,
       handler: 'Fun',
     };
-  }
-
-  if (cmd === '8ball') {
-    if (!argStr) {
-      return { text: `Usage: *${p}8ball <question>*`, handler: 'Fun', status: 'error' };
-    }
-    const answers = [
-      'It is certain.', 'Without a doubt.', 'Yes, definitely!', 'Most likely.',
-      'Outlook good.', 'Signs point to yes.', 'Ask again later.', 'Better not tell you now.',
-      'Concentrate and ask again.', 'Don\'t count on it.', 'My reply is no.', 'Very doubtful.',
-    ];
-    return {
-      text: `🎱 *${argStr}*\n\n"${answers[Math.floor(Math.random() * answers.length)]}"`,
-      handler: 'Fun',
-    };
-  }
-
-  if (cmd === 'joke') {
-    const jokes = [
-      'Why don\'t scientists trust atoms? Because they make up everything!',
-      'What do you call fake spaghetti? An impasta!',
-      'Why did the scarecrow win an award? Because he was outstanding in his field!',
-      'Why did the anime protagonist always sit by the window? Because main character energy needs good lighting.',
-      'What do you call cheese that isn\'t yours? Nacho cheese!',
-      'Why did the bicycle fall over? Because it was two-tired!',
-      'Did you hear about the mathematician afraid of negative numbers? He\'ll stop at nothing to avoid them.',
-    ];
-    return { text: `😂 ${jokes[Math.floor(Math.random() * jokes.length)]}`, handler: 'Fun' };
-  }
-
-  if (cmd === 'quote') {
-    const quotes = [
-      '"If you win, you live. If you lose, you die. If you don\'t fight, you can\'t win!" – Eren Yeager',
-      '"Hard work betrays none, but dreams betray many." – Hachiman Hikigaya',
-      '"Knowing what it feels to be in pain is exactly why we try to be kind to others." – Jiraiya',
-      '"The only way to do great work is to love what you do." – Steve Jobs',
-      '"It does not matter how slowly you go as long as you do not stop." – Confucius',
-      '"A lesson without pain is meaningless." – Edward Elric',
-    ];
-    return { text: `💬 ${quotes[Math.floor(Math.random() * quotes.length)]}`, handler: 'Fun' };
-  }
-
-  if (cmd === 'fact') {
-    const facts = [
-      'Honey never spoils — archaeologists have found 3,000-year-old honey in Egyptian tombs that is still edible.',
-      'Octopuses have three hearts and blue copper-based blood.',
-      'Bananas are botanically berries, while strawberries are not.',
-      'A group of flamingos is called a flamboyance.',
-      'A day on Venus is longer than a year on Venus.',
-      'Crows can recognize and remember individual human faces for years.',
-      'Attack on Titan was originally pitched as a much shorter dark-fantasy one-shot before becoming a global Phenomenon.',
-    ];
-    return { text: `🧠 *Random Fact*\n${facts[Math.floor(Math.random() * facts.length)]}`, handler: 'Fun' };
-  }
-
-  if (cmd === 'rate') {
-    const mentioned = source === 'baileys'
-      ? aiContext?.targetAccountIds?.map((id) => botState.players[id]?.name).find(Boolean)
-      : undefined;
-    const subject = mentioned || argStr.replace(/^@/, '').trim() || player.name;
-    const score = Math.floor(Math.random() * 101);
-    const stars = '⭐'.repeat(Math.max(1, Math.ceil(score / 20))) + '☆'.repeat(5 - Math.max(1, Math.ceil(score / 20)));
-    return {
-      text: `⭐ *Rating ${subject}*\n${stars}\nScore: *${score}/100*`,
-      handler: 'Fun',
-    };
-  }
-
-  if (cmd === 'compliment') {
-    const mentioned = source === 'baileys'
-      ? aiContext?.targetAccountIds?.map((id) => botState.players[id]?.name).find(Boolean)
-      : undefined;
-    const target = mentioned || argStr.replace(/^@/, '').trim() || player.name;
-    const compliments = [
-      'You bring elite main-character energy to every chat! ✨',
-      'Your vibe makes the group way more fun just by being here! 🌟',
-      'Honestly, your taste and sense of humor are top tier! 💯',
-      'The way you handle challenges is genuinely admirable! 💪',
-      'You\'ve got plot-armor-level charisma and a heart of gold! ❤️',
-    ];
-    return {
-      text: `💌 *For ${target}:*\n${compliments[Math.floor(Math.random() * compliments.length)]}`,
-      handler: 'Fun',
-    };
-  }
-
-  if (cmd === 'rps') {
-    const choice = (args[0] || '').toLowerCase();
-    if (!['rock', 'paper', 'scissors'].includes(choice)) {
-      return { text: `Usage: *${p}rps <rock|paper|scissors>*`, handler: 'Fun', status: 'error' };
-    }
-    const options = ['rock', 'paper', 'scissors'] as const;
-    const bot = options[Math.floor(Math.random() * options.length)];
-    const icon: Record<string, string> = { rock: '🪨', paper: '📄', scissors: '✂️' };
-    const beats: Record<string, string> = { rock: 'scissors', paper: 'rock', scissors: 'paper' };
-    const outcome = choice === bot ? '🤝 Tie!' : beats[choice] === bot ? '🎉 You win!' : `😅 ${botState.config.botName} wins!`;
-    return {
-      text: `🪨📄✂️ *Rock, Paper, Scissors*\nYou: *${choice}* ${icon[choice]} · ${botState.config.botName}: *${bot}* ${icon[bot]}\n\n${outcome}`,
-      handler: 'Fun',
-    };
-  }
-
-  if (cmd === 'pick') {
-    const choices = argStr.split(/[\/|,]/).map((s) => s.trim()).filter(Boolean);
-    if (choices.length < 2) {
-      return { text: `Usage: *${p}pick option1 | option2 | ...* (or separated by /)`, handler: 'Fun', status: 'error' };
-    }
-    const chosen = choices[Math.floor(Math.random() * choices.length)];
-    return { text: `🎲 *I pick:* *${chosen}*`, handler: 'Fun' };
   }
 
   if (cmd === 'skill') {
@@ -4869,37 +4478,10 @@ async function executeBuiltInCommand(
       const out = await askGroqText(promptMap[cmd], buildSystemInstruction());
       return { text: out, handler: 'Groq AI (Fun)' };
     }
-    const truths = [
-      'What anime did you binge in a single weekend and still pretend you watched responsibly?',
-      'Which fictional villain did you secretly agree with?',
-      'What is the most Gold you ever lost in a single gamble?',
-      'Which group member would betray the party first in an isekai dungeon?',
-    ];
-    const dares = [
-      'Hype up the person who messaged right before you like a shonen announcer!',
-      'Spend 100 Gold on a `.cf` coinflip and post the outcome no matter what!',
-      'Send `.anime` on the strangest title you can think of.',
-      'Compliment three members using `.compliment @user`!',
-    ];
-    const wyrs = [
-      'Would you rather be reincarnated as a slime with Great Sage or as a hero with zero common sense?',
-      'Would you rather have 10,000 Gold locked in your bank or 3,000 Gold with active Rob Shield forever?',
-      'Would you rather live in the Survey Corps or join Kazuma’s chaotic party in Axel?',
-      'Would you rather speak every language or never miss a cliffhanger season release again?',
-    ];
-    const darkJokes = [
-      'I joined the Survey Corps for free dental — turns out Titans handle extractions.',
-      'My therapist told me to let go of what haunts me, so I dropped a favorite seasonal anime before episode 4.',
-      'Isekai truck-kun has a cleaner attendance record than half my raid party.',
-    ];
-    const pickRandom = (arr: string[]) => arr[Math.floor(Math.random() * arr.length)];
-    const fallbackText =
-      cmd === 'truth' ? `🎲 *Truth*\n${pickRandom(truths)}`
-      : cmd === 'dare' ? `🎯 *Dare*\n${pickRandom(dares)}`
-      : cmd === 'td' ? (Math.random() < 0.5 ? `🎲 *Truth*\n${pickRandom(truths)}` : `🎯 *Dare*\n${pickRandom(dares)}`)
-      : cmd === 'darkjoke' ? `🖤 *Dry Humor*\n${pickRandom(darkJokes)}`
-      : `🤔 *Would You Rather?*\n${pickRandom(wyrs)}`;
-    return { text: fallbackText, handler: 'Fun' };
+    return {
+      text: `🎲 *${cmd.toUpperCase()}*: Would you rather be reincarnated as a slime with Great Sage or as an overpowered hero with zero common sense?`,
+      handler: 'Fun',
+    };
   }
 
   if (cmd === 'meme' || cmd === 'shootmeme' || cmd === 'coolmeme' || cmd === 'sadmeme' || cmd === 'triggered') {
@@ -5237,41 +4819,16 @@ async function executeBuiltInCommand(
   if (cmd === 'gs' || cmd === 'groupstats') {
     const gs = botState.groupSettings;
     return {
-      text: formatDesignERail({
-        title: `🛡️ GROUP STATS (${gs.groupName})`,
-        rows: [
-          { label: 'Status', value: gs.isOpen ? '🔓 Open' : '🔒 Admins Only' },
-          { label: 'Antilink', value: gs.antilink ? '✅ ON' : 'OFF' },
-          { label: 'Anti-Spam', value: gs.antism ? '✅ ON' : 'OFF' },
-          { label: 'Anti-GS', value: gs.antigs ? '✅ ON' : 'OFF' },
-          { label: 'Welcome', value: gs.welcomeEnabled ? '✅ ON' : 'OFF' },
-          { label: 'Goodbye', value: gs.leaveEnabled ? '✅ ON' : 'OFF', dividerAfter: true },
-          { label: 'Members Tracked', value: `${Object.keys(botState.players).length}` },
-          { label: 'Filter', value: 'SFW Locked' },
-        ],
-      }),
-      handler: 'Admin',
-    };
-  }
-  if (cmd === 'warnings') {
-    const targetName = argStr.replace(/^@/, '').trim();
-    const target = !argStr
-      ? player
-      : source === 'baileys'
-        ? aiContext?.targetAccountIds?.map(id => botState.players[id]).find(Boolean)
-        : Object.values(botState.players).find(user => user.id === targetName || user.name.toLowerCase() === targetName.toLowerCase());
-    if (!target) {
-      return { text: `Player not found. Usage: *${p}warnings [@user]*`, handler: 'Admin', status: 'error' };
-    }
-    return {
-      text: formatDesignERail({
-        title: `⚠️ WARNINGS (${target.name})`,
-        rows: [
-          { label: 'Warnings', value: `${target.warnings} / 3` },
-          { label: 'Shame Points', value: `${target.shamePoints}` },
-        ],
-        footer: target.warnings > 0 ? `Clear with ${p}resetwarn @${target.name}` : 'Clean record',
-      }),
+      text: [
+        `*🛡️ Group Stats — ${gs.groupName}*`,
+        `┣ Status: *${gs.isOpen ? 'Open' : 'Muted'}*`,
+        `┣ Antilink: *${gs.antilink ? 'ON' : 'OFF'}*`,
+        `┣ Anti-Spam: *${gs.antism ? 'ON' : 'OFF'}*`,
+        `┣ Welcome: *${gs.welcomeEnabled ? 'ON' : 'OFF'}*`,
+        `┣ Content Mode: *SFW Locked*`,
+        `┣ Members Tracked: *${Object.keys(botState.players).length}*`,
+        `┗━━━━━━━━━━━`,
+      ].join('\n'),
       handler: 'Admin',
     };
   }
@@ -5283,14 +4840,8 @@ async function executeBuiltInCommand(
         user.name.toLowerCase() === targetName.toLowerCase());
     if (!target) return { text: `Mention one member or reply to their message. Usage: *${p}${cmd} @user*.`, handler: 'Admin', status: 'error' };
     target.warnings = cmd === 'resetwarn' ? 0 : target.warnings + 1;
-    if (cmd === 'resetwarn') {
-      return { text: `✅ Cleared warnings for *${target.name}*.`, handler: 'Admin' };
-    }
-    const alert = target.warnings >= 3
-      ? `\n🚨 *3/3 warnings reached!* Use *${p}kick @${target.name}* to remove or *${p}resetwarn @${target.name}* to forgive.`
-      : '';
     return {
-      text: `⚠️ Warned *${target.name}* (${target.warnings}/3).${alert}`,
+      text: cmd === 'resetwarn' ? `✅ Cleared warnings for *${target.name}*.` : `⚠️ Warned *${target.name}* (${target.warnings}/3).`,
       handler: 'Admin',
     };
   }

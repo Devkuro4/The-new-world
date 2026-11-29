@@ -2,8 +2,6 @@
 
 Pieck can use two Render services with one active WhatsApp connection and one standby. Both services must deploy the same commit and use the same Supabase project, service-role key, Groq key, and admin password.
 
-> **Render Free Tier note:** Render's free plan shares **750 instance hours/month** across all web services in your workspace. Keeping two services awake simultaneously uses hours twice as fast (~15 days). On the free tier, leave the standby service asleep (do not attach external uptime pingers to the standby URL) and only wake/switch when needed, or run a single service.
-
 ## Environment variables
 
 Set these values on the first Render service:

@@ -33,11 +33,11 @@ const LABEL_ICONS: Array<[RegExp, string]> = [
   [/^orbs$/i, '🔮'],
   [/^net worth$/i, '💎'],
   [/^stardust$/i, '✨'],
-  [/^value|price|worth|reward|bet|payout|jackpot|gold|earned|deposited|withdrew|sent|paid|gold pool$/i, '🪙'],
+  [/^value|price|worth|reward|bet|payout|jackpot$/i, '🪙'],
   [/^series|anime|manga$/i, '📺'],
-  [/^tier|rank|rarity|global rank$/i, '🏅'],
+  [/^tier|rank|rarity$/i, '🏅'],
   [/^stats$/i, '⚔️'],
-  [/^level|xp|total xp|next level|progress$/i, '⭐'],
+  [/^level|xp$/i, '⭐'],
   [/^guild$/i, '🏰'],
   [/^prefix$/i, '⌨️'],
   [/^community$/i, '🌐'],
@@ -45,16 +45,6 @@ const LABEL_ICONS: Array<[RegExp, string]> = [
   [/^whatsapp$/i, '📱'],
   [/^card$/i, '🎴'],
   [/^loan( debt)?$/i, '💳'],
-  [/^streak$/i, '🔥'],
-  [/^uptime|latency|speed|ping$/i, '⚡'],
-  [/^warnings|restrictions$/i, '⚠️'],
-  [/^role|job$/i, '💼'],
-  [/^catch$/i, '🎣'],
-  [/^item|treasure$/i, '🎁'],
-  [/^buffs|status$/i, '🛡️'],
-  [/^players|registered players$/i, '👥'],
-  [/^commands|enabled commands$/i, '📜'],
-  [/^tickets|tickets sold$/i, '🎟️'],
 ];
 
 const HAS_EMOJI_START_RE = /^[\p{Extended_Pictographic}\u2600-\u27BF]/u;
@@ -130,16 +120,14 @@ export function buildMenuUi(opts: {
   title: string;
   botName: string;
   prefix: string;
-  userName?: string;
   groups: Array<{ category: string; commands: string[]; underDevelopment?: boolean }>;
   activeCategory?: string;
   activeNotice?: { title: string; message: string };
   example: string;
 }): { caption: string; body: string } {
-  const greeting = opts.userName ? `Hey ${stripMarkup(opts.userName)} · ` : '';
   const header = [
     `✦ *${opts.title.toUpperCase()}* ✦`,
-    `${greeting}${opts.botName} · prefix ${opts.prefix}`,
+    `${opts.botName} · prefix ${opts.prefix}`,
     '',
   ];
 
@@ -216,7 +204,7 @@ const BOX_CONT_RE = /^┃\s*(.*)$/;
 const BOX_END_RE = /^┗━+$/;
 const DOT_ROW_RE = /^(.+?) {2}• {2}(.+)$/;
 const BULLET_RE = /^• (.+)$/;
-const KV_RE = /^([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ ]{0,20}): (.+)$/;
+const KV_RE = /^([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ ]{0,15}): (.+)$/;
 const HINT_RE = /^(Manage:|Use |Claim with:|Try |Send )/i;
 
 function isRowLine(line: string): boolean {

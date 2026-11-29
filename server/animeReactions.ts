@@ -37,7 +37,7 @@ export async function reactionVideo(tag:string):Promise<Buffer> {
    while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>12*1024*1024){await reader.cancel();throw Error('GIF too large');}chunks.push(value);}
    const bytes=Buffer.concat(chunks); if(!['GIF87a','GIF89a'].includes(bytes.subarray(0,6).toString())) throw Error('Media is not a GIF');
    dir=await mkdtemp(join(tmpdir(),'pieck-gif-')); const input=join(dir,'in.gif'), output=join(dir,'out.mp4'); await writeFile(input,bytes);
-   await run(process.env.FFMPEG_PATH || (existsSync('./bin/ffmpeg') ? './bin/ffmpeg' : 'ffmpeg'),['-nostdin','-v','error','-i',input,'-t','6','-vf','fps=15,scale=360:360:force_original_aspect_ratio=decrease:force_divisible_by=2','-an','-c:v','libx264','-crf','28','-preset','veryfast','-pix_fmt','yuv420p','-movflags','+faststart',output],{timeout:20000});
+   await run(process.env.FFMPEG_PATH || (existsSync('./bin/ffmpeg') ? './bin/ffmpeg' : 'ffmpeg'),['-nostdin','-v','error','-i',input,'-t','12','-vf','scale=480:480:force_original_aspect_ratio=decrease:force_divisible_by=2','-an','-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',output],{timeout:20000});
    const video=await readFile(output); await saveCache(tag,video); return video;
   } catch(e) { console.warn(`[reaction ${tag}] ${endpoint}:`,e instanceof Error ? e.message : String(e)); } finally {if(dir) await rm(dir,{recursive:true,force:true}).catch(()=>{});}
  }
