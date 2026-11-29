@@ -3818,22 +3818,30 @@ async function executeBuiltInCommand(
       game.targetPlayers ||= 7;
     }
     const alive = (current: MafiaGame) => current.players.filter(member => member.alive);
-    const roster = (current: MafiaGame, livingOnly = false) => (livingOnly ? alive(current) : current.players)
-      .map((member, index) => `${index + 1}. ${member.name}${member.alive ? '' : ' — eliminated'}`).join('\n');
+    const tag = (member?: MafiaPlayer) => member?.jid ? `@${member.jid.split('@')[0].split(':')[0]}` : '@player';
+    const mentionsFor = (...members: Array<MafiaPlayer | undefined>) => [...new Set(members.filter((member): member is MafiaPlayer => Boolean(member?.jid)).map(member => member.jid))];
+    const narrate = (lines: string[]) => lines[Math.floor(Math.random() * lines.length)];
+    const roster = (current: MafiaGame, livingOnly = false) => current.players
+      .map((member, index) => ({ member, seat: index + 1 }))
+      .filter(({ member }) => !livingOnly || member.alive)
+      .map(({ member, seat }) => `${seat}. ${tag(member)}${member.alive ? '' : ' — eliminated'}`).join('\n');
     const findTarget = (current: MafiaGame, raw: string) => {
       const living = alive(current);
       const mentioned = aiContext?.targetAccountIds?.map(id => living.find(member => member.id === id)).find(Boolean);
       if (mentioned) return mentioned;
       const number = Number(raw);
-      if (Number.isInteger(number) && number >= 1 && number <= living.length) return living[number - 1];
+      if (Number.isInteger(number) && number >= 1 && number <= current.players.length) {
+        const seated = current.players[number - 1];
+        return seated?.alive ? seated : undefined;
+      }
       const lowered = raw.trim().toLowerCase();
       return living.find(member => member.name.toLowerCase() === lowered);
     };
     const winner = (current: MafiaGame) => {
       const mafia = alive(current).filter(member => member.role === 'mafia').length;
       const town = alive(current).length - mafia;
-      if (mafia === 0) return '🏘️ *The Town wins!* Every Mafia member has been eliminated.';
-      if (mafia >= town) return '🔪 *The Mafia wins!* They now control the town.';
+      if (mafia === 0) return '🏘️ The church bells thunder across the rooftops. *The Town wins!* Every Mafia member has been unmasked.';
+      if (mafia >= town) return '🔪 The last resistance falls silent as shadows claim the streets. *The Mafia wins!* They now control the town.';
       return undefined;
     };
     const resolveNight = (current: MafiaGame) => {
@@ -3841,37 +3849,55 @@ async function executeBuiltInCommand(
       const saved = victim && current.night.save === victim.id;
       if (victim && !saved) victim.alive = false;
       const result = !victim
-        ? '🌅 Dawn arrives. The Mafia failed to choose a victim.'
+        ? narrate([
+          '🌅 Dawn breaks over the silent town. Somehow, everyone survived the night.',
+          '🌅 Morning bells ring. The shadows hunted, but found no victim.',
+        ])
         : saved
-          ? '🌅 Dawn arrives. The Doctor saved the Mafia\'s target—nobody died.'
-          : `🌅 Dawn arrives. *${victim.name}* was eliminated during the night.`;
+          ? narrate([
+            '🌅 A scream cut through the darkness—but the Doctor arrived in time. Nobody died.',
+            '🌅 The Mafia struck beneath the moonlight, yet the Doctor pulled their target back from death.',
+          ])
+          : narrate([
+            `🌅 The town wakes to a gunshot's echo. *${tag(victim)}* was found lifeless at dawn.`,
+            `🌅 Footsteps vanish into the mist. When the doors open, *${tag(victim)}* is gone forever.`,
+            `🌅 The morning bell tolls once for *${tag(victim)}*, claimed by the Mafia in the night.`,
+          ]);
       current.night = {};
       current.votes = {};
       const won = winner(current);
       if (won) current.phase = 'ended'; else current.phase = 'day';
-      return `${result}\n\n${won || `Discuss, accuse, then vote with *${p}mafia vote <number>*.`}`;
+      return `${result}\n\n${won || `*Living players*\n${roster(current, true)}\n\nDiscuss, accuse, then vote with *${p}mafia vote <number>*.`}`;
     };
     const beginNight = (current: MafiaGame) => {
       current.phase = 'night';
       current.round += 1;
       current.night = {};
       current.votes = {};
-      return `🌙 *Night ${current.round}* begins.\n\nSpecial roles: DM me your private action. Everyone else should wait for dawn.`;
+      const scene = narrate([
+        '🌙 The sun sinks beyond the rooftops. Doors lock, candles die, and the town belongs to the shadows.',
+        '🌙 Darkness folds over the village. Every sound feels closer; every neighbour feels dangerous.',
+        '🌙 The final lantern goes out. Somewhere in the night, the Mafia begins to move.',
+      ]);
+      return `${scene}\n\n*Night ${current.round}*\n\n*Living players*\n${roster(current, true)}\n\nSpecial roles: DM me your private action using the permanent seat number.`;
     };
     const launchGame = (current: MafiaGame): BotReplyPayload => {
       const shuffled = [...current.players].sort(() => Math.random() - 0.5);
       const mafiaCount = Math.max(1, Math.floor(shuffled.length / 4));
       shuffled.forEach((member, index) => { member.role = index < mafiaCount ? 'mafia' : index === mafiaCount ? 'doctor' : index === mafiaCount + 1 ? 'detective' : 'civilian'; member.alive = true; });
       current.phase = 'night'; current.round = 1; current.night = {}; current.votes = {};
-      const mafiaNames = current.players.filter(member => member.role === 'mafia').map(member => member.name).join(', ');
+      const mafiaMembers = current.players.filter(member => member.role === 'mafia');
+      const mafiaNames = mafiaMembers.map(member => tag(member)).join(', ');
+      const allPlayerMentions = mentionsFor(...current.players);
       const privateMessages = current.players.filter(member => member.jid).map(member => {
-        const instruction = member.role === 'mafia' ? `Your team: *${mafiaNames}*\n\nAt night DM: *${p}mafia kill <number>*`
-          : member.role === 'doctor' ? `At night DM: *${p}mafia save <number>*`
-          : member.role === 'detective' ? `At night DM: *${p}mafia inspect <number>*`
-          : 'You have no night action. Discuss and vote during the day.';
-        return { jid: member.jid, text: `*🎭 YOUR MAFIA ROLE*\n\nRole: *${member.role.toUpperCase()}*\n\n${instruction}\n\n*Living players*\n${roster(current, true)}\n\nKeep your role secret.` };
+        const instruction = member.role === 'mafia' ? `🔪 The town trusts you. That will be its undoing.\n\nYour team: *${mafiaNames}*\n\nAt night DM: *${p}mafia kill <number>*`
+          : member.role === 'doctor' ? `🩺 While the town sleeps, one life rests in your hands.\n\nAt night DM: *${p}mafia save <number>*`
+          : member.role === 'detective' ? `🔎 Lies leave traces. Follow them before the Mafia finds you.\n\nAt night DM: *${p}mafia inspect <number>*`
+          : '🏘️ You have no weapon but your voice. Watch carefully, discuss, and vote during the day.';
+        return { jid: member.jid, text: `*🎭 YOUR MAFIA ROLE*\n\nRole: *${member.role.toUpperCase()}*\n\n${instruction}\n\n*Living players — permanent seat numbers*\n${roster(current, true)}\n\nKeep your role secret.`, mentions: member.role === 'mafia' ? mentionsFor(...mafiaMembers, ...current.players) : allPlayerMentions };
       });
-      return { text: `*🎭 MAFIA BEGINS*\n\nHost: *${current.hostMode === 'bot' ? 'Pieck (automatic)' : current.players.find(member => member.id === current.hostId)?.name || 'Player'}*\n\nRoles were sent privately to *${current.players.length} players*.\n\n🌙 *Night 1* begins. Special roles should DM me now.`, privateMessages, handler: 'Mafia' };
+      const humanHost = current.players.find(member => member.id === current.hostId);
+      return { text: `*🎭 MAFIA BEGINS*\n\nThe town gates close. Among the innocent, killers exchange silent glances. Trust nobody.\n\nHost: *${current.hostMode === 'bot' ? 'Pieck (automatic)' : tag(humanHost)}*\n\nRoles were sent privately to *${current.players.length} players*.\n\n*Living players — permanent seat numbers*\n${roster(current, true)}\n\n🌙 *Night 1* begins. Special roles should DM me now.`, mentions: allPlayerMentions, privateMessages, handler: 'Mafia' };
     };
 
     if (action === 'start') {
@@ -3885,8 +3911,8 @@ async function executeBuiltInCommand(
       botState.activeMafia[groupId] = { hostId: player.id, hostMode: requestedMode as 'bot' | 'player', targetPlayers, phase: 'lobby', round: 0, players: [{ id: player.id, name: player.name, jid: senderJid, role: 'civilian', alive: true }], night: {}, votes: {} };
       const modeText = requestedMode === 'bot'
         ? `Pieck will start automatically at *${targetPlayers} players* and control every phase.`
-        : `${player.name} is the player host and starts with *${p}mafia begin*.`;
-      return { text: `*🎭 MAFIA LOBBY*\n\nHost mode: *${requestedMode === 'bot' ? 'PIECK' : 'PLAYER'}*\n\n${modeText}\n\nUse *${p}mafia join* to enter.\nMinimum: *7 players*`, handler: 'Mafia' };
+        : `${tag(botState.activeMafia[groupId].players[0])} is the player host and starts with *${p}mafia begin*.`;
+      return { text: `*🎭 MAFIA LOBBY*\n\nHost mode: *${requestedMode === 'bot' ? 'PIECK' : 'PLAYER'}*\n\n${modeText}\n\nUse *${p}mafia join* to enter.\nMinimum: *7 players*`, mentions: mentionsFor(...botState.activeMafia[groupId].players), handler: 'Mafia' };
     }
     if (!game || !gameKey) return { text: `No Mafia game is active. Start one with *${p}mafia start* in a group.`, handler: 'Mafia', status: 'error' };
     if (action === 'join') {
@@ -3894,7 +3920,8 @@ async function executeBuiltInCommand(
       if (game.players.some(member => member.id === player.id)) return { text: 'You are already in this lobby.', handler: 'Mafia' };
       game.players.push({ id: player.id, name: player.name, jid: senderJid, role: 'civilian', alive: true });
       if (game.hostMode === 'bot' && game.players.length >= game.targetPlayers) return launchGame(game);
-      return { text: `✅ *${player.name} joined Mafia.*\n\nPlayers: *${game.players.length}*\n\n${roster(game)}`, handler: 'Mafia' };
+      const joined = game.players.at(-1);
+      return { text: `✅ *${tag(joined)} joined Mafia.*\n\nPlayers: *${game.players.length}*\n\n${roster(game)}`, mentions: mentionsFor(...game.players), handler: 'Mafia' };
     }
     if (action === 'begin') {
       if (chatMode !== 'group' || game.phase !== 'lobby') return { text: 'The lobby is not ready to begin.', handler: 'Mafia', status: 'error' };
@@ -3906,8 +3933,9 @@ async function executeBuiltInCommand(
     if (action === 'status') {
       const role = game.players.find(member => member.id === player.id || (senderJid && member.jid === senderJid));
       const privateRole = chatMode === 'dm' && role ? `\n\nYour role: *${role.role.toUpperCase()}*` : '';
-      const hostLabel = game.hostMode === 'bot' ? 'Pieck (automatic)' : game.players.find(member => member.id === game.hostId)?.name || 'Player';
-      return { text: `*🎭 MAFIA STATUS*\n\nHost: *${hostLabel}*\nPhase: *${game.phase.toUpperCase()}*\nRound: *${game.round}*\nAlive: *${alive(game).length}/${game.players.length}*${privateRole}\n\n${roster(game)}`, handler: 'Mafia' };
+      const humanHost = game.players.find(member => member.id === game.hostId);
+      const hostLabel = game.hostMode === 'bot' ? 'Pieck (automatic)' : tag(humanHost);
+      return { text: `*🎭 MAFIA STATUS*\n\nHost: *${hostLabel}*\nPhase: *${game.phase.toUpperCase()}*\nRound: *${game.round}*\nAlive: *${alive(game).length}/${game.players.length}*${privateRole}\n\n*Permanent seat numbers*\n${roster(game)}`, mentions: mentionsFor(...game.players), handler: 'Mafia' };
     }
     if (['kill', 'save', 'inspect'].includes(action)) {
       if (chatMode !== 'dm') return { text: 'Night actions are secret. DM this command directly to me.', handler: 'Mafia', status: 'error' };
@@ -3917,27 +3945,32 @@ async function executeBuiltInCommand(
       const requiredRole: MafiaRole = action === 'kill' ? 'mafia' : action === 'save' ? 'doctor' : 'detective';
       if (actor.role !== requiredRole) return { text: 'That action does not belong to your role.', handler: 'Mafia', status: 'error' };
       const target = findTarget(game, args.slice(1).join(' '));
-      if (!target) return { text: `Choose a living player by number.\n\n${roster(game, true)}`, handler: 'Mafia', status: 'error' };
+      if (!target) return { text: `Choose a living player by their permanent seat number.\n\n${roster(game, true)}`, mentions: mentionsFor(...alive(game)), handler: 'Mafia', status: 'error' };
       if (action === 'kill' && target.role === 'mafia') return { text: 'The Mafia cannot target a teammate.', handler: 'Mafia', status: 'error' };
       if (action === 'kill') game.night.kill = target.id;
       if (action === 'save') game.night.save = target.id;
       if (action === 'inspect') game.night.inspect = target.id;
-      const inspected = action === 'inspect' ? `\n\nResult: *${target.name} is ${target.role === 'mafia' ? 'MAFIA' : 'NOT MAFIA'}*.` : '';
+      const inspected = action === 'inspect' ? `\n\n🔎 You search the records and follow the clues.\nResult: *${tag(target)} is ${target.role === 'mafia' ? 'MAFIA' : 'NOT MAFIA'}*.` : '';
       const livingRoles = new Set(alive(game).map(member => member.role));
       const requiredDone = Boolean(
         game.night.kill &&
         (!livingRoles.has('doctor') || game.night.save) &&
         (!livingRoles.has('detective') || game.night.inspect)
       );
-      const groupMessages = requiredDone ? [{ jid: gameKey, text: resolveNight(game) }] : undefined;
-      return { text: `✅ Secret action locked: *${target.name}*.${inspected}\n\nWait for the other roles.`, groupMessages, handler: 'Mafia' };
+      const groupMessages = requiredDone ? [{ jid: gameKey, text: resolveNight(game), mentions: mentionsFor(...game.players) }] : undefined;
+      const actionScene = action === 'kill'
+        ? `🔪 Your target is chosen. The shadows close around *${tag(target)}*.`
+        : action === 'save'
+          ? `🩺 You hurry through the sleeping town to protect *${tag(target)}*.`
+          : `🔎 You quietly begin investigating *${tag(target)}*.`;
+      return { text: `${actionScene}${inspected}\n\n✅ Your secret action is locked. Wait for the other roles.`, mentions: mentionsFor(target), groupMessages, handler: 'Mafia' };
     }
     if (action === 'vote') {
       if (chatMode !== 'group' || game.phase !== 'day') return { text: 'Voting happens in the group during the day.', handler: 'Mafia', status: 'error' };
       const voter = game.players.find(member => member.id === player.id && member.alive);
       if (!voter) return { text: 'Only living players can vote.', handler: 'Mafia', status: 'error' };
       const target = findTarget(game, args.slice(1).join(' '));
-      if (!target) return { text: `Choose a living player by number.\n\n${roster(game, true)}`, handler: 'Mafia', status: 'error' };
+      if (!target) return { text: `Choose a living player by their permanent seat number.\n\n${roster(game, true)}`, mentions: mentionsFor(...alive(game)), handler: 'Mafia', status: 'error' };
       game.votes[player.id] = target.id;
       const count = Object.values(game.votes).filter(id => id === target.id).length;
       const needed = Math.floor(alive(game).length / 2) + 1;
@@ -3947,27 +3980,27 @@ async function executeBuiltInCommand(
           const totals = Object.values(game.votes).reduce<Record<string, number>>((result, id) => { result[id] = (result[id] || 0) + 1; return result; }, {});
           const highest = Math.max(...Object.values(totals));
           const leaders = Object.entries(totals).filter(([, votes]) => votes === highest).map(([id]) => id);
-          if (leaders.length > 1) return { text: `⚖️ *The vote is tied.* Nobody is eliminated.\n\n${beginNight(game)}`, handler: 'Mafia' };
+          if (leaders.length > 1) return { text: `⚖️ Accusations collide in the town square, but no verdict can be reached. *The vote is tied; nobody is eliminated.*\n\n${beginNight(game)}`, mentions: mentionsFor(...game.players), handler: 'Mafia' };
           const pluralityTarget = game.players.find(member => member.id === leaders[0] && member.alive);
           if (pluralityTarget) {
             pluralityTarget.alive = false;
             const won = winner(game);
-            if (won) { game.phase = 'ended'; return { text: `⚖️ *${pluralityTarget.name} was voted out.*\nTheir role was *${pluralityTarget.role.toUpperCase()}*.\n\n${won}`, handler: 'Mafia' }; }
-            return { text: `⚖️ *${pluralityTarget.name} was voted out.*\nTheir role was *${pluralityTarget.role.toUpperCase()}*.\n\n${beginNight(game)}`, handler: 'Mafia' };
+            if (won) { game.phase = 'ended'; return { text: `⚖️ The crowd reaches its verdict. *${tag(pluralityTarget)} is cast out of the town.*\n\nTheir role was *${pluralityTarget.role.toUpperCase()}*.\n\n${won}`, mentions: mentionsFor(pluralityTarget), handler: 'Mafia' }; }
+            return { text: `⚖️ The crowd reaches its verdict. *${tag(pluralityTarget)} is cast out of the town.*\n\nTheir role was *${pluralityTarget.role.toUpperCase()}*.\n\n${beginNight(game)}`, mentions: mentionsFor(...game.players), handler: 'Mafia' };
           }
         }
-        return { text: `🗳️ *${player.name} voted for ${target.name}.*\n\nVotes: *${count}/${needed}* needed to eliminate.\nVotes cast: *${votesCast}/${alive(game).length}*`, handler: 'Mafia' };
+        return { text: `🗳️ A voice rises above the frightened crowd. *${tag(voter)} accuses ${tag(target)}.*\n\nVotes: *${count}/${needed}* needed to eliminate.\nVotes cast: *${votesCast}/${alive(game).length}*`, mentions: mentionsFor(voter, target), handler: 'Mafia' };
       }
       target.alive = false;
       const won = winner(game);
-      if (won) { game.phase = 'ended'; return { text: `⚖️ *${target.name} was voted out.*\nTheir role was *${target.role.toUpperCase()}*.\n\n${won}`, handler: 'Mafia' }; }
-      return { text: `⚖️ *${target.name} was voted out.*\nTheir role was *${target.role.toUpperCase()}*.\n\n${beginNight(game)}`, handler: 'Mafia' };
+      if (won) { game.phase = 'ended'; return { text: `⚖️ The final vote is counted. *${tag(target)} is cast out of the town.*\n\nTheir role was *${target.role.toUpperCase()}*.\n\n${won}`, mentions: mentionsFor(target), handler: 'Mafia' }; }
+      return { text: `⚖️ The final vote is counted. *${tag(target)} is cast out of the town.*\n\nTheir role was *${target.role.toUpperCase()}*.\n\n${beginNight(game)}`, mentions: mentionsFor(...game.players), handler: 'Mafia' };
     }
     if (action === 'next') {
       if (game.hostMode === 'bot') return { text: 'Pieck is hosting and advances phases automatically.', handler: 'Mafia' };
       if (game.hostId !== player.id || chatMode !== 'group') return { text: 'Only the host can advance the phase in the group.', handler: 'Mafia', status: 'error' };
-      if (game.phase === 'night') return { text: resolveNight(game), handler: 'Mafia' };
-      if (game.phase === 'day') return { text: beginNight(game), handler: 'Mafia' };
+      if (game.phase === 'night') return { text: resolveNight(game), mentions: mentionsFor(...game.players), handler: 'Mafia' };
+      if (game.phase === 'day') return { text: beginNight(game), mentions: mentionsFor(...game.players), handler: 'Mafia' };
     }
     if (action === 'stop') {
       const staff = ['owner', 'admin', 'moderator'].includes(aiContext?.senderRole || player.role);
@@ -3986,7 +4019,9 @@ async function executeBuiltInCommand(
     if (chatMode !== 'group' || !groupId) return { text: 'Hot Potato is a group game.', handler: 'Hot Potato', status: 'error' };
     const action = (args[0] || 'status').toLowerCase();
     let game = botState.activeHotPotato[groupId];
-    const list = () => game.players.filter(member => member.alive).map((member, i) => `${i + 1}. ${member.name}`).join('\n');
+    const potatoTag = (member?: HotPotatoGame['players'][number]) => member?.jid ? `@${member.jid.split('@')[0].split(':')[0]}` : '@player';
+    const potatoMentions = (...members: Array<HotPotatoGame['players'][number] | undefined>) => [...new Set(members.filter(member => member?.jid).map(member => member!.jid))];
+    const list = () => game.players.map((member, i) => `${i + 1}. ${potatoTag(member)}${member.alive ? '' : ' — eliminated'}`).join('\n');
     if (action === 'start') {
       if (game) return { text: `A Hot Potato game already exists. Use *${p}hotpotato status*.`, handler: 'Hot Potato', status: 'error' };
       game = botState.activeHotPotato[groupId] = { hostId: player.id, phase: 'lobby', players: [{ id: player.id, name: player.name, jid: aiContext?.reactionSenderJid || '', alive: true }], passesLeft: 0, round: 0 };
@@ -3996,7 +4031,8 @@ async function executeBuiltInCommand(
     if (action === 'join') {
       if (game.phase !== 'lobby') return { text: 'This round already started.', handler: 'Hot Potato', status: 'error' };
       if (!game.players.some(member => member.id === player.id)) game.players.push({ id: player.id, name: player.name, jid: aiContext?.reactionSenderJid || '', alive: true });
-      return { text: `✅ *${player.name} joined.*\n\n${list()}`, handler: 'Hot Potato' };
+      const joined = game.players.find(member => member.id === player.id);
+      return { text: `✅ *${potatoTag(joined)} joined.*\n\n${list()}`, mentions: potatoMentions(...game.players), handler: 'Hot Potato' };
     }
     if (action === 'begin') {
       if (game.hostId !== player.id) return { text: 'Only the host can begin.', handler: 'Hot Potato', status: 'error' };
@@ -4004,29 +4040,32 @@ async function executeBuiltInCommand(
       game.phase = 'playing'; game.round = 1; game.passesLeft = 3 + Math.floor(Math.random() * 4);
       game.holderId = game.players[Math.floor(Math.random() * game.players.length)].id;
       const holder = game.players.find(member => member.id === game.holderId)!;
-      return { text: `*🥔 HOT POTATO — ROUND 1*\n\nThe potato starts with *${holder.name}*.\n\nPass it with *${p}hotpotato pass <number>* before it explodes.\n\n${list()}`, handler: 'Hot Potato' };
+      return { text: `*🥔 HOT POTATO — ROUND 1*\n\nThe potato starts with *${potatoTag(holder)}*.\n\nPass it with *${p}hotpotato pass <number>* before it explodes.\n\n${list()}`, mentions: potatoMentions(...game.players), handler: 'Hot Potato' };
     }
     if (action === 'pass') {
       if (game.phase !== 'playing' || game.holderId !== player.id) return { text: 'You are not holding the potato.', handler: 'Hot Potato', status: 'error' };
       const living = game.players.filter(member => member.alive && member.id !== player.id);
       const n = Number(args[1]);
-      const target = Number.isInteger(n) ? game.players.filter(member => member.alive)[n - 1] : living.find(member => member.name.toLowerCase() === args.slice(1).join(' ').toLowerCase());
+      const seatedTarget = Number.isInteger(n) ? game.players[n - 1] : undefined;
+      const target = seatedTarget?.alive ? seatedTarget : living.find(member => member.name.toLowerCase() === args.slice(1).join(' ').toLowerCase());
       if (!target || target.id === player.id) return { text: `Choose another living player by number.\n\n${list()}`, handler: 'Hot Potato', status: 'error' };
       game.holderId = target.id; game.passesLeft -= 1;
-      if (game.passesLeft > 0) return { text: `🥔 *${player.name} passed the potato to ${target.name}!*\n\n${target.name}, pass it quickly!`, handler: 'Hot Potato' };
+      const passer = game.players.find(member => member.id === player.id);
+      if (game.passesLeft > 0) return { text: `🥔 *${potatoTag(passer)} passed the potato to ${potatoTag(target)}!*\n\n${potatoTag(target)}, pass it quickly!`, mentions: potatoMentions(passer, target), handler: 'Hot Potato' };
       target.alive = false;
       const survivors = game.players.filter(member => member.alive);
-      if (survivors.length === 1) { delete botState.activeHotPotato[groupId]; return { text: `💥 The potato exploded on *${target.name}*!\n\n🏆 *${survivors[0].name} wins Hot Potato!*`, handler: 'Hot Potato' }; }
+      if (survivors.length === 1) { delete botState.activeHotPotato[groupId]; return { text: `💥 The potato exploded on *${potatoTag(target)}*!\n\n🏆 *${potatoTag(survivors[0])} wins Hot Potato!*`, mentions: potatoMentions(target, survivors[0]), handler: 'Hot Potato' }; }
       game.round += 1; game.passesLeft = 3 + Math.floor(Math.random() * 4); game.holderId = survivors[Math.floor(Math.random() * survivors.length)].id;
       const holder = survivors.find(member => member.id === game.holderId)!;
-      return { text: `💥 The potato exploded on *${target.name}*!\n\n*🥔 Round ${game.round}*\nThe potato now starts with *${holder.name}*.\n\n${list()}`, handler: 'Hot Potato' };
+      return { text: `💥 The potato exploded on *${potatoTag(target)}*!\n\n*🥔 Round ${game.round}*\nThe potato now starts with *${potatoTag(holder)}*.\n\n${list()}`, mentions: potatoMentions(...game.players), handler: 'Hot Potato' };
     }
     if (action === 'stop') {
       if (game.hostId !== player.id) return { text: 'Only the host can stop the game.', handler: 'Hot Potato', status: 'error' };
       delete botState.activeHotPotato[groupId];
       return { text: '🛑 Hot Potato ended.', handler: 'Hot Potato' };
     }
-    return { text: `*🥔 HOT POTATO*\n\nPhase: *${game.phase.toUpperCase()}*\nRound: *${game.round}*\n\n${list()}\n\n${game.phase === 'lobby' ? `${p}hotpotato join` : `Current holder: *${game.players.find(member => member.id === game.holderId)?.name || 'None'}*`}`, handler: 'Hot Potato' };
+    const holder = game.players.find(member => member.id === game.holderId);
+    return { text: `*🥔 HOT POTATO*\n\nPhase: *${game.phase.toUpperCase()}*\nRound: *${game.round}*\n\n${list()}\n\n${game.phase === 'lobby' ? `${p}hotpotato join` : `Current holder: *${potatoTag(holder)}*`}`, mentions: potatoMentions(...game.players), handler: 'Hot Potato' };
   }
 
   if (cmd === 'aquiz') {

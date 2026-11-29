@@ -562,7 +562,10 @@ export async function sendBotReply(
   for (const notice of reply.privateMessages || []) {
     if (!notice.jid) continue;
     try {
-      const sent = await sock.sendMessage(notice.jid, { text: notice.text.slice(0, 4096) });
+      const content = notice.mentions?.length
+        ? { text: notice.text.slice(0, 4096), mentions: notice.mentions }
+        : { text: notice.text.slice(0, 4096) };
+      const sent = await sock.sendMessage(notice.jid, content);
       trackSentId(sent?.key?.id);
     } catch (error) {
       console.warn('[Baileys] private game notice failed:', error instanceof Error ? error.message : error);

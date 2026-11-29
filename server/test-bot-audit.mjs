@@ -204,8 +204,14 @@ try {
     mafiaStart=await command('.mafia join',{senderId:`wa-80${i}`,senderName:`Player ${i}`,reactionSenderJid:`80${i}@s.whatsapp.net`});
   }
   assert.equal(mafiaStart.privateMessages?.length,7);
+  assert.equal(mafiaStart.mentions?.length,7);
+  assert.match(mafiaStart.text,/1\. @700/);
+  assert.ok(mafiaStart.privateMessages?.every(message=>message.mentions?.length));
   assert.doesNotMatch(mafiaStart.text,/DOCTOR|DETECTIVE|CIVILIAN/);
   assert.equal(botState.activeMafia['123@g.us'].phase,'night');
+  botState.activeMafia['123@g.us'].players[1].alive=false;
+  assert.match((await command('.mafia status')).text,/2\. @801 — eliminated/);
+  botState.activeMafia['123@g.us'].players[1].alive=true;
   assert.match((await command('.mafia status')).text,/NIGHT/);
   assert.equal((await command('.mafia begin')).status,'error');
   assert.equal((await command('.mafia stop')).status,'error');
