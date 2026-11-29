@@ -196,7 +196,8 @@ try {
   await command('.starter',{senderId:playerB,senderName:'Audit Bob'});
   await command('.starter');
   const colRes = await command('.cards');
-  assert.match(colRes.text,/^\*YOUR DECK\*\n4 Cards · Page 1\/1\n\n01\./);
+  assert.match(colRes.text,/^\*YOUR DECK\*\n1–4 of 4 · Page 1\/1\n\n01 │ .+\n   Lv\.\d+ · HP \d+\/\d+ · ATK \d+/);
+  assert.doesNotMatch(colRes.text,/\bID\b/);
   assert.ok(!colRes.text.includes('Credits'));
   assert.ok(!colRes.text.includes('⚔'));
   assert.match((await command('.cardshop')).text,/^\*CARD SHOP\*\nCredits: 250/);
