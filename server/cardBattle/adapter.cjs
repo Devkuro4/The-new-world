@@ -131,7 +131,7 @@ function run(state,ctx,command,args){
     const rows=pageCards.map(({card,index})=>{const c=visualCard(card,index);return `${String(index+1).padStart(2,'0')} │ ${c.name}\n   Lv.${c.level} · HP ${c.hp}/${c.stats.HP} · ATK ${c.stats.ATK}`;});
     const start=matches.length?(page-1)*12+1:0,end=Math.min(page*12,matches.length);
     const hints=[page<pages?`${ctx.prefix}deck ${page+1} · Next`:null,`${ctx.prefix}card <number> · Details`].filter(Boolean).join('\n');
-    return {text:UI.title('YOUR DECK')+`\n${start}–${end} of ${matches.length} · Page ${page}/${pages}\n\n`+(rows.join('\n')||'No matching cards.')+(pageCards.length?`\n\n${hints}`:''),deckVisual:{kind:'collection',player:ctx.label(p),page,pages,total:matches.length,cards:pageCards.map(({card,index})=>visualCard(card,index))}};
+    return {text:UI.title('YOUR DECK')+`\n\n${start}–${end} of ${matches.length} · Page ${page}/${pages}\n\n`+(rows.join('\n\n')||'No matching cards.')+(pageCards.length?`\n\n${hints}`:''),deckVisual:{kind:'collection',player:ctx.label(p),page,pages,total:matches.length,cards:pageCards.map(({card,index})=>visualCard(card,index))}};
   }
   case 'catalog':{
     const pageToken=args.at(-1),page=/^\d+$/.test(pageToken||'')?Number(pageToken):1;
@@ -177,7 +177,7 @@ function run(state,ctx,command,args){
     if(!args.length){
       const cards=currentDeck.map((c,i)=>visualCard(c,i));
       const rows=cards.map((c,i)=>`${i+1} │ ${c.name}\n   Lv.${c.level} · HP ${c.hp}/${c.stats.HP} · ATK ${c.stats.ATK}${exped.locked(p,c.uid)?' · Away':''}`);
-      return {text:UI.title('BATTLE DECK')+`\n${cards.length}/4 selected\n\n`+(rows.join('\n')||`No cards selected. Use ${ctx.prefix}battledeck auto`)+`\n\n${ctx.prefix}battledeck add · replace · remove · auto`,deckVisual:{kind:'battle',player:ctx.label(p),page:1,pages:1,total:cards.length,cards}};
+      return {text:UI.title('BATTLE DECK')+`\n\n${cards.length}/4 selected\n\n`+(rows.join('\n\n')||`No cards selected. Use ${ctx.prefix}battledeck auto`)+`\n\n${ctx.prefix}battledeck add · replace · remove · auto`,deckVisual:{kind:'battle',player:ctx.label(p),page:1,pages:1,total:cards.length,cards}};
     }
     if((args.length===1&&/^\d+$/.test(args[0]))||(args.length===2&&args[1]==='moves')){
       if(!Number.isInteger(n)||n<1||n>currentDeck.length)throw Error('Invalid deck index');

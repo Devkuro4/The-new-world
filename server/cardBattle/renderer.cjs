@@ -47,7 +47,7 @@ function scene(b,{dialogue,arena=b?.mode==='tower'?towerArena(b.towerFloor):path
 async function renderBattle(b,opts={}){const svg=Buffer.from(scene(b,opts));let canvas;try{canvas=require('@napi-rs/canvas')}catch(e){if(e.code!=='MODULE_NOT_FOUND')throw e;}if(canvas){const c=canvas.createCanvas(W,H),ctx=c.getContext('2d');ctx.drawImage(await canvas.loadImage(svg),0,0);return c.toBuffer('image/png');}return require('sharp')(svg).png().toBuffer();}
 const deckPalette={bg:'#ead1ad',paper:'#fff5df',paper2:'#f5dfba',brown:'#5a321e',brown2:'#7a4a2b',gold:'#d7a43c',gold2:'#f5d889',ink:'#442617'};
 const deckRarity={Common:'#766f66',Uncommon:'#43865a',Rare:'#347db0','Super Rare':'#7d4daf','SS Rare':'#b2841e','Ultra Rare':'#b6423e'};
-const artworkCache=new Map(),artworkInflight=new Map(),ARTWORK_CACHE_LIMIT=96;
+const artworkCache=new Map(),artworkInflight=new Map(),deckRenderCache=new Map(),ARTWORK_CACHE_LIMIT=96,DECK_CACHE_LIMIT=24;
 function rounded(ctx,x,y,w,h,r){const q=Math.min(r,w/2,h/2);ctx.beginPath();ctx.moveTo(x+q,y);ctx.arcTo(x+w,y,x+w,y+h,q);ctx.arcTo(x+w,y+h,x,y+h,q);ctx.arcTo(x,y+h,x,y,q);ctx.arcTo(x,y,x+w,y,q);ctx.closePath();}
 function fitText(ctx,value,maxWidth,size=28,min=15){let textValue=String(value||''),fontSize=size;while(fontSize>min){ctx.font=`700 ${fontSize}px sans-serif`;if(ctx.measureText(textValue).width<=maxWidth)break;fontSize--;}if(ctx.measureText(textValue).width>maxWidth){while(textValue.length>2&&ctx.measureText(textValue+'…').width>maxWidth)textValue=textValue.slice(0,-1);textValue+='…';}return {text:textValue,size:fontSize};}
 function drawCentered(ctx,value,x,y,maxWidth,size=28,color=deckPalette.ink){const fitted=fitText(ctx,value,maxWidth,size);ctx.font=`700 ${fitted.size}px sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=color;ctx.fillText(fitted.text,x,y);}
@@ -64,7 +64,7 @@ function rememberArtwork(url,buffer){
 async function artworkBuffer(url,fetchImpl){
   if(artworkCache.has(url)){const cached=artworkCache.get(url);rememberArtwork(url,cached);return cached;}
   if(artworkInflight.has(url))return artworkInflight.get(url);
-  const pending=(async()=>{try{const response=await fetchImpl(url,{signal:AbortSignal.timeout(4000)});if(!response.ok)return null;const buffer=Buffer.from(await response.arrayBuffer());rememberArtwork(url,buffer);return buffer;}catch{return null;}finally{artworkInflight.delete(url);}})();
+  const pending=(async()=>{try{const response=await fetchImpl(url,{signal:AbortSignal.timeout(2500)});if(!response.ok)return null;const buffer=Buffer.from(await response.arrayBuffer());rememberArtwork(url,buffer);return buffer;}catch{return null;}finally{artworkInflight.delete(url);}})();
   artworkInflight.set(url,pending);return pending;
 }
 async function artworkImage(canvas,card,fetchImpl=globalThis.fetch){
@@ -94,6 +94,8 @@ function drawDeckCard(ctx,card,image,x,y,w,h,{compact=false}={}){
 }
 function drawEmptySlot(ctx,index,x,y,w,h){ctx.save();ctx.setLineDash([14,10]);rounded(ctx,x,y,w,h,16);ctx.fillStyle='rgba(240,219,182,.45)';ctx.fill();ctx.lineWidth=4;ctx.strokeStyle='#b98b49';ctx.stroke();ctx.setLineDash([]);drawCentered(ctx,String(index).padStart(2,'0'),x+w/2,y+h/2-22,w-40,40,deckPalette.brown2);drawCentered(ctx,'EMPTY SLOT',x+w/2,y+h/2+30,w-40,25,'#9b7448');ctx.restore();}
 async function renderDeck(view,{fetchImpl=globalThis.fetch}={}){
+  const cacheKey=fetchImpl===globalThis.fetch?JSON.stringify([view.kind,view.player,view.page,view.pages,view.total,view.cards.map(card=>[card.uid||card.id,card.level,card.hp,card.index])]):null;
+  if(cacheKey&&deckRenderCache.has(cacheKey)){const cached=deckRenderCache.get(cacheKey);deckRenderCache.delete(cacheKey);deckRenderCache.set(cacheKey,cached);return cached;}
   const canvas=require('@napi-rs/canvas'),battle=view.kind==='battle',width=battle?1080:1200,height=battle?1350:1600,c=canvas.createCanvas(width,height),ctx=c.getContext('2d');drawBoard(ctx,width,height);
   drawCentered(ctx,battle?'BATTLE DECK':`${String(view.player||'PLAYER').toUpperCase()}'S DECK`,width/2,battle?104:92,width-180,battle?60:54,deckPalette.brown);
   drawCentered(ctx,battle?`${String(view.player||'PLAYER').toUpperCase()}  ·  ${view.total}/4 CARDS`:`PAGE ${view.page} / ${view.pages}  ·  ${view.total} CARDS`,width/2,battle?166:146,width-240,battle?27:25,deckPalette.brown2);
@@ -111,6 +113,8 @@ async function renderDeck(view,{fetchImpl=globalThis.fetch}={}){
       drawDeckCard(ctx,card,images[i],startX+(i%columns)*(cardW+gapX),areaY+row*(cardH+gapY),cardW,cardH,{compact:count>4});
     });
   }
-  return c.toBuffer('image/jpeg',88);
+  const output=c.toBuffer('image/jpeg',84);
+  if(cacheKey){deckRenderCache.set(cacheKey,output);while(deckRenderCache.size>DECK_CACHE_LIMIT)deckRenderCache.delete(deckRenderCache.keys().next().value);}
+  return output;
 }
-module.exports={scene,renderBattle,renderDeck,towerArena,shouldFlipSprite,W,H,_artworkCache:artworkCache};
+module.exports={scene,renderBattle,renderDeck,towerArena,shouldFlipSprite,W,H,_artworkCache:artworkCache,_deckRenderCache:deckRenderCache};
