@@ -92,6 +92,33 @@ try {
   const failingSock={...sock, async sendMessage(to,content){if(to===jid(3)) throw Error('Cannot DM');return sock.sendMessage(to,content)}};
   await sendBotReply(failingSock,group,undefined,launch);
   assert.equal(botState.activeMafia[group],undefined); assert.match(log.at(-1).content.text,/roles could not be delivered/); assert.equal(log.at(-2).mode,'not_announcement');
+  // New party games use the actual command router, role delivery and persistent player economy.
+  assert.match((await cmd('.games')).text,/Find the Impostor/);
+  assert.match((await cmd('.games')).text,/Battle Royale/);
+  await cmd('.impostor start'); await cmd('.impostor join',1); await cmd('.impostor join',2);
+  const impStart = await cmd('.impostor join',3);
+  assert.equal(impStart.privateMessages.length,4); assert.equal(impStart.thumbnail,undefined);
+  assert.equal(botState.partyGames[group].rolesPending,true);
+  const impClock = deferGameClockForParty();
+  await send(impStart); impClock();
+  assert.equal(botState.partyGames[group].rolesPending,false);
+  assert.equal(botState.partyGames[group].deliveryPending,false);
+  assert.equal((await cmd('.impostor end',4)).status,'error');
+  assert.match((await cmd('.impostor end',4,{senderRole:'owner'})).text,/ended/);
+  await cmd('.mystery start'); for(let i=1;i<4;i++)await cmd('.mystery join',i);
+  const mysteryStart=await cmd('.mystery join',4);
+  await sendBotReply(failingSock,group,undefined,mysteryStart);
+  assert.equal(botState.partyGames[group],undefined); assert.match(log.at(-1).content.text,/secret roles could not be delivered/);
+  await cmd('.quizbattle start'); await cmd('.quizbattle join',1);
+  const quiz=botState.partyGames[group]; const wallet=botState.players[player(0)].wallet;
+  let win; for(let i=0;i<5;i++)win=await cmd(`.quizbattle answer ${'ABCD'[quiz.questionOrder.indexOf(0)]}`);
+  assert.match(win.text,/GAME OVER/); assert.equal(botState.players[player(0)].wallet,wallet+250);
+  assert.match((await cmd('.quizbattle leaderboard')).text,/1 wins/);
+  await cmd('.wordbomb start'); await cmd('.wordbomb join',1); await cmd('.wordbomb join',2);
+  botState.partyGames[group].deadline=Date.now()-1;
+  assert.match(tickGroupGames()[0].reply.text,/ran out of time/);
+  await cmd('.wordbomb end');
+  function deferGameClockForParty(){return deferGameClock(group,'Party Games');}
   flushStateNow();
   console.log('PASS: identity mapping, duplicate joins, owner/host stop, potato timer/reset/explosion, Mafia role delivery, night/day modes, vote timers, inactivity and role DM failure.');
 } finally { hooks.deregister(); rmSync(scratch,{recursive:true,force:true}); }

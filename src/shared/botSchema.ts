@@ -190,6 +190,8 @@ export interface BotReplyPayload {
   /** Server-side temp video file (sent by the Baileys runner, then deleted). */
   videoPath?: string;
   buttons?: WhatsAppSimButton[];
+  /** Internal party game session identifier for guarding queued notices. */
+  partySessionId?: string;
   /** Private game notices such as Mafia role assignments. */
   privateMessages?: Array<{ jid: string; text: string; mentions?: string[] }>;
   /** Messages emitted into a game group after a private action resolves. */
@@ -380,6 +382,14 @@ export const DEFAULT_COMMANDS: BotCommandDef[] = [
   { name: 'games', category: 'Games', description: 'View group party games and solo games', usage: '.games', role: 'everyone', enabled: true },
   { name: 'mafia', category: 'Games', description: 'Play Mafia with Pieck or a player hosting', usage: '.mafia <start|join|begin|status|vote|next|stop|end>', role: 'everyone', enabled: true },
   { name: 'hotpotato', aliases: ['potato', 'hotppotato'], category: 'Games', description: 'Play elimination Hot Potato with the whole group', usage: '.hotpotato <start|join|begin|pass|status|stop|end>', role: 'everyone', enabled: true },
+  { name: 'impostor', aliases: ['imposter'], category: 'Games', description: 'Find the Impostor multiplayer game', usage: '.impostor <start [count]|join|begin|status|clue <hint>|vote <seat>|end|leaderboard>', role: 'everyone', enabled: true },
+  { name: 'redlight', aliases: ['rlgl'], category: 'Games', description: 'Red Light, Green Light multiplayer game', usage: '.redlight <start [count]|join|begin|status|move|end|leaderboard>', role: 'everyone', enabled: true },
+  { name: 'survival', aliases: ['island'], category: 'Games', description: 'Survival Island multiplayer game', usage: '.survival <start [count]|join|begin|status|gather|shelter|raid <seat>|share <seat>|ally <seat>|end|leaderboard>', role: 'everyone', enabled: true },
+  { name: 'wordbomb', aliases: ['wbomb'], category: 'Games', description: 'Word Bomb multiplayer game', usage: '.wordbomb <start [count]|join|begin|status|word <word>|end|leaderboard>', role: 'everyone', enabled: true },
+  { name: 'mystery', aliases: ['murder'], category: 'Games', description: 'Murder Mystery multiplayer game', usage: '.mystery <start [count]|join|begin|status|inspect|accuse <seat>|end|leaderboard>', role: 'everyone', enabled: true },
+  { name: 'treasure', aliases: ['hunt'], category: 'Games', description: 'Treasure Hunt multiplayer game', usage: '.treasure <start [count]|join|begin|status|answer <solution>|hint|end|leaderboard>', role: 'everyone', enabled: true },
+  { name: 'quizbattle', aliases: ['qbattle'], category: 'Games', description: 'Anime Quiz Battle multiplayer game', usage: '.quizbattle <start [count]|join|begin|status|answer <A/B/C/D>|end|leaderboard>', role: 'everyone', enabled: true },
+  { name: 'royale', aliases: ['br'], category: 'Games', description: 'Battle Royale multiplayer game', usage: '.royale <start [count]|join|begin|status|loot|attack <seat>|defend|ally <seat>|heal|end|leaderboard>', role: 'everyone', enabled: true },
 
   // Events & Guilds
   { name: 'enter', category: 'Events & Guilds', description: 'Enter the active seasonal Walpurgis event', usage: '.enter', role: 'everyone', enabled: true },

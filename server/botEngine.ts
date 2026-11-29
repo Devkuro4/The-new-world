@@ -1,3 +1,4 @@
+import { PARTY_DEFS, isPartyKind, createPartyEngine, deferPartyClock, type PartyGame, type PartyScores } from './partyGames.ts';
 import { type CardArtwork, loadCardArtwork } from './cardBattleArtwork.ts';
 import { normalizeDisplayName } from './unicodeText.ts';
 import { createRequire } from 'node:module';
@@ -119,6 +120,8 @@ export interface BotState {
   activeBlackjack: Record<string, BlackjackSession>;
   activeConnect4: Record<string, { board: number[][]; turn: number }>;
   activeWordChain: Record<string, { lastWord: string; used: string[]; score: number; lastPlayerId?: string }>;
+  partyGames: Record<string, PartyGame>;
+  partyScores: PartyScores;
   activeMafia: Record<string, MafiaGame>;
   pendingMafiaReopen: Record<string, true>;
   activeHotPotato: Record<string, HotPotatoGame>;
@@ -235,6 +238,8 @@ function createInitialState(): BotState {
     activeBlackjack: {},
     activeConnect4: {},
     activeWordChain: {},
+    partyGames: {},
+    partyScores: {},
     activeMafia: {},
     pendingMafiaReopen: {},
     activeHotPotato: {},
@@ -1579,7 +1584,7 @@ export function handleIncomingMessage(params: IncomingParams): Promise<BotReplyP
   const input = params.text.trim();
   const prefix = botState.config.prefix || '.';
   const command = input.startsWith(prefix) ? findCommand(input.slice(prefix.length).trim().split(/\s+/)[0]) : undefined;
-  if (command && ['hotpotato', 'mafia'].includes(command.name)) return run();
+  if (command && (['hotpotato', 'mafia'].includes(command.name) || isPartyKind(command.name))) return run();
   return serialize(params, params.senderId + (input.startsWith(prefix) ? ':commands' : ''), run);
 }
 function clearAfk(player?: PlayerProfile): string | undefined {
@@ -1852,6 +1857,7 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
     if (
       reply.status !== 'blocked' &&
       reply.status !== 'error' &&
+      !isPartyKind(cmdDef.name) &&
       !DEDICATED_XP_COMMANDS.has(cmdDef.name) &&
       !PASSIVE_EXEMPT_COMMANDS.has(cmdDef.name)
     ) {
@@ -1928,11 +1934,22 @@ function markGameReopen(game: MafiaGame): void {
 }
 // Give the recipient a full turn after the WhatsApp notice is actually sent.
 // The bounded delivery grace still allows recovery if a send stalls or the bot restarts.
-export function gameClock(group: string, kind: 'Mafia' | 'Hot Potato') {
+function partyEngine() {
+  return createPartyEngine(botState.partyGames, botState.partyScores, (id, amount, xp, title) => {
+    const player = botState.players[id];
+    if (player) { player.wallet += amount; awardXp(player, xp); addTransaction(player, `${title} Win`, amount); }
+  }, () => botState.config.prefix || '.');
+}
+export function cancelPartyRoleSetup(group: string, game: PartyGame) {
+  if (botState.partyGames[group] === game) { delete botState.partyGames[group]; persistState(); }
+}
+export function gameClock(group: string, kind: 'Mafia' | 'Hot Potato' | 'Party Games') {
+  if (kind === 'Party Games') return botState.partyGames[group]?.deadline;
   const game = kind === 'Mafia' ? botState.activeMafia[group] : botState.activeHotPotato[group];
   return game?.deadline;
 }
-export function deferGameClock(group: string, kind: 'Mafia' | 'Hot Potato', previous?: number): () => void {
+export function deferGameClock(group: string, kind: 'Mafia' | 'Hot Potato' | 'Party Games', previous?: number): () => void {
+  if (kind === 'Party Games') return deferPartyClock(botState.partyGames, group, previous, persistState);
   const games = kind === 'Mafia' ? botState.activeMafia : botState.activeHotPotato;
   const game = games[group];
   if (!game?.deadline || game.deadline === previous || game.phase === 'ended') return () => {};
@@ -2071,7 +2088,9 @@ export function tickGroupGames(now = Date.now()): Array<{group: string; reply: B
       notices.push({group, reply: explodePotato(group, game, 'Time ran out.')}); changed = true;
     }
   }
-  if (changed) persistState();
+  const partyNotices = partyEngine().tick(now);
+  notices.push(...partyNotices);
+  if (changed || partyNotices.length) persistState();
   return notices;
 }
 
@@ -3973,6 +3992,7 @@ async function executeBuiltInCommand(
         '*Play with the whole group*',
         `• *Mafia* — ${p}mafia start`,
         `• *Hot Potato* — ${p}hotpotato start`,
+        ...Object.entries(PARTY_DEFS).map(([name, def]) => `• *${def.title}* — ${p}${name} start`),
         `• *Word Chain* — ${p}wcg`,
         `• *Anime Trivia* — ${p}aquiz`,
         '',
@@ -3980,10 +4000,18 @@ async function executeBuiltInCommand(
         `• *Blackjack* — ${p}bj`,
         `• *Connect 4* — ${p}c4`,
         '',
+        `New games: start [count], join, status, end, leaderboard.`,
         `Use *${p}menu games* for the full command list.`,
       ].join('\n'),
       handler: 'Games',
     };
+  }
+
+  if (isPartyKind(cmd)) {
+    const group = aiContext?.groupId;
+    if (chatMode !== 'group' || !group) return { text: 'Play this game in a group chat.', handler: 'Party Games', status: 'error' };
+    if (args[0]?.toLowerCase() === 'start' && (botState.activeMafia[group] && botState.activeMafia[group].phase !== 'ended' || botState.activeHotPotato[group])) return {text:'End the active Mafia or Hot Potato game first.',handler:'Party Games',status:'error'};
+    return partyEngine().handle(group, cmd, args, {id:player.id, name:player.name, jid:aiContext?.reactionSenderJid || '', aliases:aiContext?.senderAccountIds, owner:aiContext?.senderRole === 'owner'});
   }
 
   if (cmd === 'mafia') {
@@ -4044,6 +4072,7 @@ async function executeBuiltInCommand(
 
     if (action === 'start') {
       if (chatMode !== 'group' || !groupId) return { text: 'Start Mafia inside a group chat.', handler: 'Mafia', status: 'error' };
+      if (botState.partyGames[groupId]) return {text:'End the active party game first.',handler:'Mafia',status:'error'};
       if (botState.activeMafia[groupId] && botState.activeMafia[groupId].phase !== 'ended') return { text: `A Mafia game already exists. Use *${p}mafia status*.`, handler: 'Mafia', status: 'error' };
       if (Object.entries(botState.activeMafia).some(([key, other]) => key !== groupId && other.phase !== 'ended' && other.players.some(belongs))) return {text: 'You are already playing Mafia in another group.', handler: 'Mafia', status: 'error'};
       if (!args[1]) return { text: `*🎭 CHOOSE A MAFIA HOST*\n\n*1. Pieck hosts*\n${p}mafia start bot [7–20]\nPieck starts and advances the game automatically.\n\n*2. A player hosts*\n${p}mafia start player\nThe lobby creator controls each phase.`, handler: 'Mafia' };
@@ -4155,6 +4184,7 @@ async function executeBuiltInCommand(
     let game = botState.activeHotPotato[groupId];
     const list = () => potatoList(game);
     if (action === 'start') {
+      if (botState.partyGames[groupId]) return {text:'End the active party game first.',handler:'Hot Potato',status:'error'};
       if (game) return { text: `A Hot Potato game already exists. Use *${p}hotpotato status*.`, handler: 'Hot Potato', status: 'error' };
       game = botState.activeHotPotato[groupId] = { hostId: player.id, phase: 'lobby', deadline: Date.now() + 300_000, expiresAt: Date.now() + 900_000, players: [{ id: player.id, name: player.name, jid: aiContext?.reactionSenderJid || '', alive: true }], passesLeft: 0, round: 0 };
       return { text: `*🥔 HOT POTATO LOBBY*\n\nUse *${p}hotpotato join* to enter.\nMinimum: *3 players*\nLobby: *5 minutes*\n\nHost starts with *${p}hotpotato begin*.`, handler: 'Hot Potato' };

@@ -1,3 +1,4 @@
+import { isPartyKind } from './partyGames.ts';
 import { loadCardArtwork } from './cardBattleArtwork.ts';
 import { userJid, identityJids, accountIds, selectTarget, rememberIdentity, knownIdentity, normalizeMentions } from './whatsappIdentity.ts';
 import { mentionsName, reactionVideo } from './animeReactions.ts';
@@ -18,7 +19,7 @@ import makeWASocket, {
   type WASocket,
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
-import { botState, handleIncomingMessage, aiReplyThreads, tickCardBattle, tickGroupGames, findCommand, takeAfkReturn, markMafiaReopen, clearMafiaReopen, gameClock, deferGameClock, finishMafiaRoleSetup } from './botEngine.ts';
+import { botState, handleIncomingMessage, aiReplyThreads, tickCardBattle, tickGroupGames, findCommand, takeAfkReturn, markMafiaReopen, clearMafiaReopen, gameClock, deferGameClock, finishMafiaRoleSetup, cancelPartyRoleSetup, persistState } from './botEngine.ts';
 import { getCommandImageBuffer, resolveLocalAsset } from './assets.ts';
 import type { BotReplyPayload, CommandRole } from '../src/shared/botSchema.ts';
 
@@ -108,7 +109,7 @@ const gameTimer = setInterval(() => {
   if (!sock || status !== 'connected') return;
   for (const {group, reply} of tickGroupGames()) {
     if (!group.endsWith('@g.us')) continue;
-    const arm = deferGameClock(group, reply.handler === 'Mafia' ? 'Mafia' : 'Hot Potato');
+    const arm = deferGameClock(group, reply.handler === 'Mafia' ? 'Mafia' : reply.handler === 'Party Games' ? 'Party Games' : 'Hot Potato');
     void enqueueGameNotice(group, async () => { try { if (activeSock === sock) await sendBotReply(sock, group, undefined, reply); } finally { arm(); } }).catch(error => console.warn('[Games] Timed notice failed:', error));
   }
   if (Date.now() - lastReopenRetry >= 30_000) {
@@ -413,6 +414,9 @@ export async function sendBotReply(
   onTextSent?: (id: string) => void
 ): Promise<void> {
   mentions = [...new Set([...(mentions || []), ...(reply.mentions || [])])];
+  const partySetup = reply.privateMessages?.length && reply.handler === 'Party Games' ? botState.partyGames[remoteJid] : undefined;
+  if (reply.privateMessages?.length && reply.handler === 'Party Games' && (!partySetup || partySetup.sessionId !== reply.partySessionId)) return;
+  if (reply.partySessionId && botState.partyGames[remoteJid] && botState.partyGames[remoteJid].sessionId !== reply.partySessionId) return;
   const setupGame = reply.privateMessages?.length && reply.handler === 'Mafia' ? botState.activeMafia[remoteJid] : undefined;
   if (reply.privateMessages?.length && reply.handler === 'Mafia' && !setupGame) return;
   const normalized = normalizeMentions(reply.text, mentions);
@@ -628,6 +632,7 @@ export async function sendBotReply(
   }
 
   // Deliver roles concurrently, then announce Night in its own message.
+  if (partySetup && botState.partyGames[remoteJid] !== partySetup) return;
   if (setupGame && botState.activeMafia[remoteJid] !== setupGame) return;
   const roleResults = await Promise.allSettled((reply.privateMessages || []).filter(notice => notice.jid).map(async notice => {
     const content = normalizeMentions(notice.text.slice(0, 4096), notice.mentions);
@@ -635,6 +640,15 @@ export async function sendBotReply(
     trackSentId(sent?.key?.id);
   }));
   if (setupGame && botState.activeMafia[remoteJid] !== setupGame) return;
+  if (partySetup && botState.partyGames[remoteJid] !== partySetup) return;
+  if (partySetup) {
+    if (roleResults.some(result => result.status === 'rejected')) {
+      cancelPartyRoleSetup(remoteJid, partySetup);
+      const warning = await sock.sendMessage(remoteJid, {text:'⚠️ Game cancelled because some secret roles could not be delivered. Everyone must be able to receive DMs.'});
+      trackSentId(warning?.key?.id); return;
+    }
+    partySetup.rolesPending = false; persistState();
+  }
   if (roleResults.some(result => result.status === 'rejected') && reply.handler === 'Mafia' && remoteJid.endsWith('@g.us')) {
     delete botState.activeMafia[remoteJid];
     markMafiaReopen(remoteJid);
@@ -957,7 +971,7 @@ async function startSocket(): Promise<WASocket> {
         }
 
         const gameCommand = isCommand ? findCommand(text.slice(prefix.length).trim().split(/\s+/)[0])?.name : undefined;
-        const rapidGame = gameCommand === 'hotpotato' || gameCommand === 'mafia';
+        const rapidGame = gameCommand === 'hotpotato' || gameCommand === 'mafia' || isPartyKind(gameCommand);
         if (isGroup && senderRole === 'everyone' && botState.groupSettings.antism && !rapidGame) {
           const now = Date.now();
           const key = `${remoteJid}:${senderIds[0]}`;
@@ -1032,7 +1046,7 @@ async function startSocket(): Promise<WASocket> {
           reactionSenderJid: senderJid,
           reactionTargetJid: extractTargetJids(msg)[0],
         };
-        const kind = gameCommand === 'mafia' ? 'Mafia' : 'Hot Potato';
+        const kind = gameCommand === 'mafia' ? 'Mafia' : isPartyKind(gameCommand) ? 'Party Games' : 'Hot Potato';
         const beforeClock = rapidGame && isGroup ? gameClock(remoteJid, kind) : undefined;
         const reply = await handleIncomingMessage(incoming);
 
