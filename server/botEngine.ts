@@ -47,7 +47,7 @@ import {
 } from './profileRenderer.ts';
 
 const CARD_BATTLE_COMMANDS = new Set([
-  'cb', 'starter', 'cards', 'catalog', 'ss', 'ci', 'card', 'deck', 'swap', 't2col', 'wild', 'claim', 'pvp', 'tower', 'next',
+  'cb', 'starter', 'cards', 'catalog', 'ss', 'ci', 'card', 'deck', 'battledeck', 'swap', 't2col', 'wild', 'claim', 'pvp', 'tower', 'next',
   'exped', 'move', 'switch', 'desperate', 'pass', 'forfeit', 'heal', 'cardshop', 'openpack', 'openspack',
   'bag', 'merge', 'learn', 'cmi', 'effects',
 ]);
@@ -1726,7 +1726,7 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
         ids.find(id => draft.economy?.players?.[id]?.cards?.length) ??
         ids.find(id => Object.hasOwn(draft.economy?.players ?? {}, id)) ?? ids[0];
       const target = accountForBattle(params.targetAccountIds ?? []);
-      const aliases: Record<string, string> = { starter: 'start', cards: 'collection', collection: 'collection', cardshop: 'shop', expedition: 'exped' };
+      const aliases: Record<string, string> = { starter: 'start', start: 'start', cards: 'collection', collection: 'collection', bd: 'battledeck', cardshop: 'shop', expedition: 'exped' };
       const token = rawCmd.toLowerCase();
       const subcommand = token === 'cb' ? (restTokens[0] || 'help').toLowerCase() : token;
       const labelFn = (id: string) => botState.players[id]?.name || (id.startsWith('wild:') ? 'Wild Card' : id.startsWith('tower:') ? 'Tower' : id);
@@ -1754,6 +1754,9 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
       try {
         if (result.battle) {
           reply.imageBuffer = await renderBattleVisual(result.battle);
+        }
+        else if (result.deckVisual) {
+          reply.imageBuffer = await cardBattleRenderer.renderDeck(result.deckVisual);
         }
         else if (result.asset) {
           const assetPath = path.resolve(process.cwd(), 'server/cardBattle/assets', String(result.asset));
