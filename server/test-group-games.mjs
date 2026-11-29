@@ -73,7 +73,7 @@ try {
   const musicFile = join(scratch, 'music.m4a');
   writeFileSync(musicFile, 'mock audio');
   const musicSock = { async sendMessage(to, content) { playbackOrder.push(content.image ? 'thumbnail' : content.audio ? 'audio' : 'text'); return {key:{id:'music-'+playbackOrder.length}}; } };
-  await sendBotReply(musicSock, group, undefined, {text:'Now playing', imageBuffer:Buffer.from('mock image'), imageCaption:'Now playing', hideText:true, handler:'Vid Kraken', pendingKind:'audio', startPendingMedia:async()=>{playbackOrder.push('start download');return {path:musicFile};}});
+  await sendBotReply(musicSock, group, undefined, {text:'Now playing', imageBuffer:Buffer.from('mock image'), imageCaption:'Now playing', hideText:true, handler:'Apify', pendingKind:'audio', startPendingMedia:async()=>{playbackOrder.push('start download');return {path:musicFile};}});
   assert.deepEqual(playbackOrder, ['thumbnail','start download','audio']);
   const long = '221734560989999@lid';
   assert.deepEqual(normalizeMentions('@221734560989999', [long]), {text:'@member-9999',mentions:[long]});

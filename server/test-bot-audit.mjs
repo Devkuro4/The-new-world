@@ -353,29 +353,29 @@ try {
   assert.equal(profile().xp,chessXp);
 
   const youtubeSource = 'https://www.youtube.com/watch?v=audit123456';
-  const playCache = join(scratch, 'vidkraken-cache');
+  const playCache = join(scratch, 'apify-audio-cache');
   const originalFetch = globalThis.fetch;
-  const oldKey=process.env.VIDKRAKEN_API_KEY;
-  process.env.VIDKRAKEN_API_KEY='fixture-key';
+  const oldKey=process.env.APIFY_API_TOKEN;
+  process.env.APIFY_API_TOKEN='fixture-key';
   let youtubeRequests=0, youtubeDownloads=0;
   const ytFixture={contents:{twoColumnSearchResultsRenderer:{primaryContents:{sectionListRenderer:{contents:[{itemSectionRenderer:{contents:[{videoRenderer:{videoId:'audit123456',title:{runs:[{text:'Audit Song'}]},lengthText:{simpleText:'2:30'}}}]}}]}}}}};
   globalThis.fetch=async (url, options)=>{
     if(String(url).startsWith('https://www.youtube.com/youtubei/')){youtubeRequests++;return Response.json(ytFixture);}
-    if(String(url)==='https://vidkraken.com/api/v2/download'){youtubeDownloads++;assert.equal(JSON.parse(options.body).format,'audio-aac');return Response.json({jobId:'audit'});}
-    if(String(url)==='https://vidkraken.com/api/v2/download/audit')return Response.json({status:'COMPLETED',actualFormat:'audio-aac',fileSize:13,downloadUrl:'https://cdn.example.test/audio'});
-    if(String(url)==='https://cdn.example.test/audio')return new Response('fixture audio',{headers:{'content-type':'audio/mp4'}});
+    if(String(url).startsWith('https://api.apify.com/v2/acts/')){youtubeDownloads++;assert.equal(JSON.parse(options.body).audioFormat,'m4a');return Response.json({data:{id:'audit',status:'SUCCEEDED',defaultDatasetId:'audit'}});}
+    if(String(url).startsWith('https://api.apify.com/v2/datasets/'))return Response.json([{status:'Success',videoId:'audit123456',audioFormat:'m4a',fileSize:13,audioFileUrl:'https://api.apify.com/v2/key-value-stores/audit/records/audio'}]);
+    if(String(url)==='https://api.apify.com/v2/key-value-stores/audit/records/audio')return new Response('fixture audio',{headers:{'content-type':'audio/mp4'}});
     throw Error('Unexpected playback fixture request');
   };
   try {
     const xp=profile().xp;
     const match=await command('.play audit song');
-    assert.equal(match.handler,'Vid Kraken');assert.equal(match.cardLink,youtubeSource);assert.match(match.imageUrl,/audit123456/);
+    assert.equal(match.handler,'Apify');assert.equal(match.cardLink,youtubeSource);assert.match(match.imageUrl,/audit123456/);
     assert.equal(youtubeDownloads,0);
     const audio=await match.startPendingMedia();assert.ok(audio.path);rmSync(audio.path);
     const cached=await command('.play audit song');const cachedAudio=await cached.startPendingMedia();assert.ok(cachedAudio.path);rmSync(cachedAudio.path);
     assert.equal(youtubeDownloads,1);assert.equal(youtubeRequests,2);assert.equal(profile().xp,xp);
-    assert.equal((await command('.play audit song',{source:'simulator'})).handler,'Vid Kraken');
-  }finally{rmSync(playCache,{recursive:true,force:true});globalThis.fetch=originalFetch;if(oldKey===undefined)delete process.env.VIDKRAKEN_API_KEY;else process.env.VIDKRAKEN_API_KEY=oldKey;}
+    assert.equal((await command('.play audit song',{source:'simulator'})).handler,'Apify');
+  }finally{rmSync(playCache,{recursive:true,force:true});globalThis.fetch=originalFetch;if(oldKey===undefined)delete process.env.APIFY_API_TOKEN;else process.env.APIFY_API_TOKEN=oldKey;}
 
   assert.match((await command('.ss Jujutsu Kaisen',{source:'simulator'})).text,/Gojo Satoru/);
   const catalogSearch = await command('.ci Gojo Satoru C',{source:'simulator'});

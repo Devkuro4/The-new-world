@@ -1,4 +1,4 @@
-import { PLAY_LIMIT } from './vidKraken.ts';
+import { PLAY_LIMIT } from './apifyAudio.ts';
 import { broadcastHiddenAnnouncement, hiddenAnnouncementText } from './hiddenAnnouncement.ts';
 const activePlayUsers = new Set<string>();
 import { applyTextUi } from './textUi.ts';
@@ -496,7 +496,7 @@ export async function sendBotReply(
 
   // Fast path: a text message with the thumbnail embedded in it. Nothing is uploaded to WhatsApp's
   // media servers, so it arrives faster but looks like a link preview. Off by default: set PLAY_THUMB=card to enable it.
-  if (reply.handler !== 'Vid Kraken' && reply.imageUrl && reply.cardLink && process.env.PLAY_THUMB?.trim().toLowerCase() === 'card') {
+  if (reply.handler !== 'Apify' && reply.imageUrl && reply.cardLink && process.env.PLAY_THUMB?.trim().toLowerCase() === 'card') {
     try {
       const res = await fetch(reply.imageUrl, { signal: AbortSignal.timeout(4_000) });
       if (res.ok) {
@@ -629,7 +629,7 @@ export async function sendBotReply(
     const result = await (reply.startPendingMedia ? reply.startPendingMedia() : reply.pendingMedia!);
     const kind = reply.pendingKind || 'audio';
     if (result.path) {
-      await sendMediaFile(sock, remoteJid, quoted, kind, result.path, reply.handler === 'Vid Kraken');
+      await sendMediaFile(sock, remoteJid, quoted, kind, result.path, reply.handler === 'Apify');
     } else {
       const failure = await sock.sendMessage(
         remoteJid,
@@ -1125,7 +1125,7 @@ async function startSocket(): Promise<WASocket> {
         const beforeClock = rapidGame && isGroup ? gameClock(remoteJid, kind) : undefined;
         if (gameCommand === 'play') {
           const keys = [...new Set([senderId, ...senderIds])];
-          if (keys.some(id => activePlayUsers.has(id))) { await sendBotReply(sock, remoteJid, msg, {text:'⏳ You already have an active music request.',handler:'Vid Kraken',status:'error'}); return; }
+          if (keys.some(id => activePlayUsers.has(id))) { await sendBotReply(sock, remoteJid, msg, {text:'⏳ You already have an active music request.',handler:'Apify',status:'error'}); return; }
           playKeys = keys; keys.forEach(id=>activePlayUsers.add(id));
         }
         const reply = await handleIncomingMessage(incoming);

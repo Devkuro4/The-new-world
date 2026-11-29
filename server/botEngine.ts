@@ -1,4 +1,4 @@
-import { getVidKrakenAudio, videoInfo, youtubeId, canonicalYoutube, vidKrakenConfigured } from './vidKraken.ts';
+import { getApifyAudio, youtubeId, canonicalYoutube, apifyConfigured } from './apifyAudio.ts';
 import { cosmeticCommand } from './cosmetics.ts';
 import { settleWars, newCommunity, communityCommand, COMMUNITY_COMMANDS, extra, groupOf, settingsFor, observe, observeJoin, passive, progress, panel, tag as communityTag, type Community, type Member } from './community.ts';
 import { levelForXp, migrateXp } from './progression.ts';
@@ -4443,26 +4443,26 @@ async function executeBuiltInCommand(
   }
 
   if (cmd === 'play') {
-    if (!argStr) return { text: `Usage: *${p}play <song title or YouTube URL>*`, handler: 'Vid Kraken', status: 'error' };
+    if (!argStr) return { text: `Usage: *${p}play <song title or YouTube URL>*`, handler: 'Apify', status: 'error' };
     try {
       const direct = youtubeId(argStr);
-      if (!direct && /^https?:\/\//i.test(argStr)) return {text:'Please provide a valid YouTube video URL.',handler:'Vid Kraken',status:'error'};
-      if (source === 'baileys' && !vidKrakenConfigured()) return {text:'Music downloads are not configured. Ask the bot owner.',handler:'Vid Kraken',status:'error'};
+      if (!direct && /^https?:\/\//i.test(argStr)) return {text:'Please provide a valid YouTube video URL.',handler:'Apify',status:'error'};
+      if (source === 'baileys' && !apifyConfigured()) return {text:'Music downloads are not configured. Ask the bot owner.',handler:'Apify',status:'error'};
       let video: YtResult | null;
       if (direct) {
         const url=canonicalYoutube(direct);
-        const meta=await videoInfo(url);
-        video={title:meta.title,channel:'YouTube',seconds:meta.duration,duration:`${Math.floor(meta.duration/60)}:${String(Math.floor(meta.duration%60)).padStart(2,'0')}`,views:'—',ago:'—',url};
+        const meta=await Promise.race([yts({videoId:direct}),new Promise<never>((_,reject)=>setTimeout(()=>reject(new Error("Video lookup timed out.")),8000))]);
+        video={title:meta.title,channel:meta.author?.name || 'YouTube',seconds:meta.seconds,duration:`${Math.floor(meta.seconds/60)}:${String(Math.floor(meta.seconds%60)).padStart(2,'0')}`,views:'—',ago:'—',url};
       } else video=await searchYouTube(argStr);
       const id=video && youtubeId(video.url);
-      if (!video || !id) return {text:'No YouTube results. Try adding the artist name.',handler:'Vid Kraken',status:'error'};
+      if (!video || !id) return {text:'No YouTube results. Try adding the artist name.',handler:'Apify',status:'error'};
       const url=canonicalYoutube(id);
       const jid=aiContext?.reactionSenderJid;
       const requester=jid?`@${jid.split('@')[0].split(':')[0]}`:player.name;
-      const eligible=source==='baileys' && video.seconds>0 && video.seconds<=MAX_PLAY_SECONDS;
+      const eligible=source==='baileys' && video.seconds>0 && video.seconds<=Math.min(MAX_PLAY_SECONDS,600);
       const caption=panel('🎵 NOW PLAYING',[video.title,`🎤 Channel: ${video.channel}`,`⏱️ Duration: ${video.duration}`,`🎧 Format: AAC / M4A`,`👤 Requested by: ${requester}`],eligible?'⏳ Preparing your audio...':source!=='baileys'?`Listen: ${url}`:'Audio duration exceeds the allowed limit or is unknown.');
-      return {text:caption,imageCaption:caption,imageUrl:`https://i.ytimg.com/vi/${id}/mqdefault.jpg`,mentions:jid?[jid]:undefined,cardLink:url,hideText:true,startPendingMedia:eligible?()=>getVidKrakenAudio(url):undefined,pendingKind:'audio',pendingLink:url,handler:'Vid Kraken'};
-    } catch(e) {return {text:e instanceof Error?e.message:'Music search is unavailable.',handler:'Vid Kraken',status:'error'};}
+      return {text:caption,imageCaption:caption,imageUrl:`https://i.ytimg.com/vi/${id}/mqdefault.jpg`,mentions:jid?[jid]:undefined,cardLink:url,hideText:true,startPendingMedia:eligible?()=>getApifyAudio(url):undefined,pendingKind:'audio',pendingLink:url,handler:'Apify'};
+    } catch(e) {return {text:e instanceof Error?e.message:'Music search is unavailable.',handler:'Apify',status:'error'};}
   }
 
   if (cmd in DOWNLOADER_HOSTS) {

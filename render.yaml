@@ -22,7 +22,7 @@ services:
         value: ./bin/yt-dlp
       - key: DATA_DIR
         value: ./data
-      - key: VIDKRAKEN_API_KEY
+      - key: APIFY_API_TOKEN
         sync: false
       - key: GROQ_API_KEY
         sync: false
