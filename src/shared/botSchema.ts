@@ -190,6 +190,10 @@ export interface BotReplyPayload {
   /** Server-side temp video file (sent by the Baileys runner, then deleted). */
   videoPath?: string;
   buttons?: WhatsAppSimButton[];
+  /** Private game notices such as Mafia role assignments. */
+  privateMessages?: Array<{ jid: string; text: string }>;
+  /** Messages emitted into a game group after a private action resolves. */
+  groupMessages?: Array<{ jid: string; text: string; mentions?: string[] }>;
   followUp?: BotReplyPayload;
   handler: string;
   status?: 'ok' | 'blocked' | 'error';
@@ -371,6 +375,9 @@ export const DEFAULT_COMMANDS: BotCommandDef[] = [
   { name: 'wcg', category: 'Games', description: 'Start or play a Word Chain round', usage: '.wcg [word|reset]', role: 'everyone', enabled: true },
   { name: 'chess', category: 'Games', description: 'Show chess availability', usage: '.chess', role: 'everyone', enabled: true },
   { name: 'aquiz', category: 'Games', description: 'Start a live Anime Trivia challenge with button answers', usage: '.aquiz', role: 'everyone', enabled: true },
+  { name: 'games', category: 'Games', description: 'View group party games and solo games', usage: '.games', role: 'everyone', enabled: true },
+  { name: 'mafia', category: 'Games', description: 'Play a narrated social-deduction game with private roles', usage: '.mafia <start|join|begin|status|vote|next|stop>', role: 'everyone', enabled: true },
+  { name: 'hotpotato', aliases: ['potato'], category: 'Games', description: 'Play elimination Hot Potato with the whole group', usage: '.hotpotato <start|join|begin|pass|status|stop>', role: 'everyone', enabled: true },
 
   // Events & Guilds
   { name: 'enter', category: 'Events & Guilds', description: 'Enter the active seasonal Walpurgis event', usage: '.enter', role: 'everyone', enabled: true },
