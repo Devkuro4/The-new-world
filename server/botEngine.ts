@@ -1768,8 +1768,12 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
       };
       const result = cardBattleAdapter.run(draft, {
         player: accountForBattle(params.senderAccountIds ?? [player.id]), group: params.groupId || `simulator:${groupSettingsFor(params.groupId).groupName}`, prefix,
-        target, label: labelFn, mention: mentionFn,
+        target, label: labelFn, mention: mentionFn, orbs: player.orbs,
       }, aliases[subcommand] || subcommand, token === 'cb' ? restTokens.slice(1) : restTokens);
+      if (result.orbCost) {
+        if (!Number.isSafeInteger(result.orbCost) || result.orbCost < 0 || player.orbs < result.orbCost) throw new Error("Insufficient Spirit Orbs");
+        player.orbs -= result.orbCost;
+      }
       botState.cardBattle = draft;
       persistState();
       const renderBattleVisual = async (battleObj: any) => {
@@ -2803,7 +2807,7 @@ async function executeBuiltInCommand(
         `*${player.name}'s Spirit Orbs*`,
         `Orbs  •  ${player.orbs}`,
         `Stardust  •  ${player.stardust.toLocaleString()}`,
-        `Use *${p}rc orb* to open a gacha card pack for *2 Orbs*.`,
+        `Use *${p}merge* to view card merge costs.`,
       ].join('\n'),
       handler: 'Economy',
       buttons: [{ id: 'rc_orb', label: 'Roll (2 Orbs)', command: `${p}rc orb` }],

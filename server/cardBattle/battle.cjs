@@ -104,5 +104,19 @@ function action(state,actor,cmd,{random=Math.random,now=Date.now()}={}){
   return b;
 }
 function aiAction(b,{random=Math.random}={}){const s=b.sides[b.turn];if(!s.ai)throw Error('Not AI turn');const o=options(b),c=active(s);if(b.phase==='replacement')return {type:'switch',index:o.switches[0].index};const ready=o.moves.filter(m=>!m.remaining),heal=ready.find(m=>m.category==='healing');if(!ready.length)return {type:'desperate'};if(heal&&(c.hp/c.stats.HP<.45||c.status.silence))return {type:'move',index:heal.index};const attacks=ready.filter(m=>m.category!=='healing'&&!c.status.silence).sort((a,b)=>b.power-a.power);if(attacks.length)return {type:'move',index:attacks[0].index};if(o.switches.length)return {type:'switch',index:o.switches[0].index};if(heal)return {type:'move',index:heal.index};return {type:'pass'};}
-function rewards(b){if(b.phase!=='ended')throw Error('Battle not finished');return b.sides.map((s,i)=>({player:s.id,xp:P.distributeXP(s.cards.filter(c=>c.participated).map(c=>c.uid),b.sides[1-i].cards.filter(c=>c.hp===0))}));}
+function rewards(b){
+  if(b.phase!=='ended')throw Error('Battle not finished');
+  const forfeited=b.events?.some(e=>e.type==='forfeit');
+  return b.sides.map((s,i)=>{
+    const enemies=b.sides[1-i].cards,won=b.winner===s.id,draw=b.winner===null;
+    const defeated=enemies.filter(c=>c.hp===0);
+    let xp=0;
+    if(!forfeited){
+      if(b.mode==='wild')xp=won?Math.min(60,25+Math.floor(enemies[0].level/2)):5;
+      else if(b.mode==='pvp')xp=won?40:draw?20:10;
+      else if(b.mode==='tower')xp=won?(defeated.some(c=>c.towerBoss)?150:Math.min(100,30+10*(b.towerFloor||1))):Math.min(20,5*defeated.length);
+    }
+    return {player:s.id,xp:s.cards.filter(c=>c.participated&&c.level<100&&xp>0).map(c=>({id:c.uid,xp}))};
+  });
+}
 module.exports={createBattle,options,action,aiAction,rewards};

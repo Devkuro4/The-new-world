@@ -3,7 +3,10 @@ const W=1080,H=607;
 const rarity={Common:'#e1e5ed',Uncommon:'#71dc8a',Rare:'#56a8ff','Super Rare':'#b28aff','SS Rare':'#ffd35b','Ultra Rare':'#ff6b6b'};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 const img=p=>`data:image/png;base64,${fs.readFileSync(p).toString('base64')}`;
-const shouldFlipSprite=(side,meta)=>side===1&&meta?.spriteFacing!=='left'&&meta?.spriteFacing!=='front';
+const shouldFlipSprite=(side,meta)=>{
+  if(meta?.spriteFacing==='front') return false;
+  return side===1;
+};
 function towerArena(floor){const n=Math.max(1,Math.min(10,Number(floor)||1));return path.join(__dirname,'arenas','tower',`floor-${n}.jpg`);}
 function scene(b,{dialogue,arena=b?.mode==='tower'?towerArena(b.towerFloor):path.join(__dirname,'arenas/ruins.png'),effectsEnabled=false}={}){
   if(!b||b.sides?.length!==2)throw Error('Invalid battle state');
@@ -68,9 +71,13 @@ async function artworkBuffer(url,fetchImpl){
   artworkInflight.set(url,pending);return pending;
 }
 async function artworkImage(canvas,card,fetchImpl=globalThis.fetch){
-  const url=card.artwork?.imageUrl;if(!url||typeof fetchImpl!=='function')return null;
-  const buffer=await artworkBuffer(url,fetchImpl);if(!buffer)return null;
-  try{return await canvas.loadImage(buffer);}catch{artworkCache.delete(url);return null;}
+  const url=card.artwork?.imageUrl;
+  if(url&&typeof fetchImpl==='function'){
+    const buffer=await artworkBuffer(url,fetchImpl);
+    if(buffer){try{return await canvas.loadImage(buffer);}catch{artworkCache.delete(url);}}
+  }
+  // A battle-ready card still has a local sprite when remote artwork is unavailable.
+  try{return await canvas.loadImage(R.spritePath(card.battleId||card.id));}catch{return null;}
 }
 async function artworkImages(canvas,cards,fetchImpl){return Promise.all(cards.map(card=>artworkImage(canvas,card,fetchImpl)));}
 function drawContained(ctx,image,x,y,w,h){
@@ -89,12 +96,12 @@ function drawDeckCard(ctx,card,image,x,y,w,h,{compact=false}={}){
   const badgeW=Math.min(58,w*.22),badgeH=Math.min(44,h*.14);
   rounded(ctx,x+8,y+8,badgeW,badgeH,9);ctx.fillStyle=deckPalette.brown;ctx.fill();drawCentered(ctx,String(card.index).padStart(2,'0'),x+8+badgeW/2,y+8+badgeH/2,Math.min(50,w*.19),Math.max(16,Math.min(24,w*.08)),'#fff8e8');
   const nameSize=Math.max(18,Math.min(compact?27:31,w*.09));drawCentered(ctx,card.name,x+w/2,y+artH+footer*.34,w-18,nameSize,deckPalette.brown);
-  const tier=`${card.rarity}  ·  LV. ${card.level}`;drawCentered(ctx,tier,x+w/2,y+artH+footer*.75,w-18,Math.max(14,Math.min(compact?20:22,w*.065)),color);
+  const multiple=card.copies?.length>1;const tier=multiple?`${card.rarity} ×${card.copies.length}`:`${card.rarity}  ·  LV. ${card.level}`;const size=Math.max(14,Math.min(compact?20:22,w*.065));drawCentered(ctx,tier,x+w/2,y+artH+footer*(multiple?.54:.75),w-18,size,color);if(multiple){const levels=card.copies.slice(0,6).map(c=>c.level).join(', ');drawCentered(ctx,`Lv. ${levels}${card.copies.length>6?' +'+(card.copies.length-6):''}`,x+w/2,y+artH+footer*.83,w-18,size,deckPalette.brown);}
   ctx.restore();
 }
 function drawEmptySlot(ctx,index,x,y,w,h){ctx.save();ctx.setLineDash([14,10]);rounded(ctx,x,y,w,h,16);ctx.fillStyle='rgba(240,219,182,.45)';ctx.fill();ctx.lineWidth=4;ctx.strokeStyle='#b98b49';ctx.stroke();ctx.setLineDash([]);drawCentered(ctx,String(index).padStart(2,'0'),x+w/2,y+h/2-22,w-40,40,deckPalette.brown2);drawCentered(ctx,'EMPTY SLOT',x+w/2,y+h/2+30,w-40,25,'#9b7448');ctx.restore();}
 async function renderDeck(view,{fetchImpl=globalThis.fetch}={}){
-  const cacheKey=fetchImpl===globalThis.fetch?JSON.stringify([view.kind,view.player,view.page,view.pages,view.total,view.cards.map(card=>[card.uid||card.id,card.level,card.hp,card.index])]):null;
+  const cacheKey=fetchImpl===globalThis.fetch?JSON.stringify([view.kind,view.player,view.page,view.pages,view.total,view.cards.map(card=>[card.uid||card.id,card.id,card.battleId,card.artwork?.imageUrl,card.name,card.rarity,card.level,card.hp,card.index,card.copies])]):null;
   if(cacheKey&&deckRenderCache.has(cacheKey)){const cached=deckRenderCache.get(cacheKey);deckRenderCache.delete(cacheKey);deckRenderCache.set(cacheKey,cached);return cached;}
   const canvas=require('@napi-rs/canvas'),battle=view.kind==='battle',width=battle?1080:1200,height=battle?1350:1600,c=canvas.createCanvas(width,height),ctx=c.getContext('2d');drawBoard(ctx,width,height);
   drawCentered(ctx,battle?'BATTLE DECK':`${String(view.player||'PLAYER').toUpperCase()}'S DECK`,width/2,battle?104:92,width-180,battle?60:54,deckPalette.brown);
@@ -114,7 +121,7 @@ async function renderDeck(view,{fetchImpl=globalThis.fetch}={}){
     });
   }
   const output=c.toBuffer('image/jpeg',84);
-  if(cacheKey){deckRenderCache.set(cacheKey,output);while(deckRenderCache.size>DECK_CACHE_LIMIT)deckRenderCache.delete(deckRenderCache.keys().next().value);}
+  if(cacheKey&&images.every(Boolean)){deckRenderCache.set(cacheKey,output);while(deckRenderCache.size>DECK_CACHE_LIMIT)deckRenderCache.delete(deckRenderCache.keys().next().value);}
   return output;
 }
 module.exports={scene,renderBattle,renderDeck,towerArena,shouldFlipSprite,W,H,_artworkCache:artworkCache,_deckRenderCache:deckRenderCache};

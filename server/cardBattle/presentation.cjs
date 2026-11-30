@@ -9,7 +9,7 @@ function cardInfo(c,pre,index,sourceCmd='card'){
   const cmdPrefix=pre.replace(/cb\s*$/,'');
   const collectibleCard=collectible(c);
   if(!R.isBattleReady(c.id)){
-    const m=collectibleCard;
+    const m=collectibleCard||R.getCard(c.id);
     return [
       title(m.name.toUpperCase()),
       m.series,

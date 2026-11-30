@@ -21,28 +21,36 @@ const matchesWords=(value,query)=>{const haystack=searchWords(value);return sear
 function services(s){for(const k of ['economy','wild','pvp','tower','exped','decks','shop','heals','nextSpawn','notices'])s[k]??={};s.settings??={};if(typeof s.settings.effectsEnabled!=='boolean')s.settings.effectsEnabled=false;if(!Number.isFinite(s.settings.spawnCooldownMs))s.settings.spawnCooldownMs=1800000;if(!Number.isFinite(s.settings.spawnChance))s.settings.spawnChance=.35;const economy=new Economy({state:s.economy});let wild,pvp,tower,exped;const busy=p=>!!(pvp.active(p)||tower.active(p)||Object.values(wild.state.groups).some(e=>e.battle?.sides[0].id===p));const selected=p=>{
   const all=economy.collection(p);
   const byId=new Map(all.map(card=>[card.uid,card]));
-  const saved=[...new Set(s.decks[p]??[])].map(id=>byId.get(id)).filter(c=>c&&R.isBattleReady(c.id));
-  return saved.length?saved.slice(0,4):all.filter(c=>R.isBattleReady(c.id)).slice(0,4);
-};const deck=p=>selected(p).filter(c=>!exped.locked(p,c.uid));wild=new WildEncounters({state:s.wild,canBattle:p=>!busy(p)});pvp=new PvP({state:s.pvp,canBattle:p=>!busy(p),getDeck:deck});tower=new CardTower({state:s.tower,canBattle:p=>!busy(p),getDeck:deck});exped=new Expeditions({state:s.exped,getCollection:p=>economy.collection(p),canAssign:p=>!busy(p)});return {economy,wild,pvp,tower,exped,busy,deck,selected,state:s};}
-const ownerCount=(economy,id)=>Object.values(economy.state.players).filter(player=>player.cards?.some(card=>card.id===id)).length;
-const spawnable=(economy,wild)=>R.list().filter(card=>ownerCount(economy,card.id)+Object.values(wild.state.groups).filter(encounter=>encounter.card?.id===card.id).length<3);
+  const refs=s.decks[p];
+  const ready=all.filter(c=>R.isBattleReady(c.id));
+  if(!Array.isArray(refs))return ready.slice(0,4);
+  const used=new Set(),slots=refs.slice(0,4).map(id=>{const c=byId.get(id);if(!c||!R.isBattleReady(c.id)||used.has(id))return null;used.add(id);return c;});
+  const repaired=slots.map(c=>{if(c)return c;const replacement=ready.find(x=>!used.has(x.uid));if(replacement)used.add(replacement.uid);return replacement;}).filter(Boolean);
+  if(slots.some(c=>!c))s.decks[p]=repaired.map(c=>c.uid);
+  return repaired;
+};const deck=p=>selected(p).filter(c=>!exped.locked(p,c.uid));wild=new WildEncounters({state:s.wild,canBattle:p=>!busy(p)});pvp=new PvP({state:s.pvp,canBattle:p=>!busy(p),getDeck:deck});tower=new CardTower({state:s.tower,canBattle:p=>!busy(p),getDeck:deck,getCollection:p=>economy.collection(p)});exped=new Expeditions({state:s.exped,getCollection:p=>economy.collection(p),canAssign:p=>!busy(p)});return {economy,wild,pvp,tower,exped,busy,deck,selected,state:s};}
+const ownerCount=(economy,id)=>Object.values(economy.state.players).filter(player=>player.cards?.some(card=>R.variantKey(card.id)===R.variantKey(id))).length;
+const ownsVariant=(economy,p,id)=>economy.collection(p).some(c=>R.variantKey(c.id)===R.variantKey(id));
+const canOwn=(economy,p,id)=>ownsVariant(economy,p,id)||ownerCount(economy,id)<3;
+const spawnable=()=>R.list();
 const spawnAvailable=(economy,wild,group)=>{const roster=spawnable(economy,wild);if(!roster.length)throw Error('Every Card Battle variant already has three owners');return wild.spawn(group,{id:randomCharacterId(Math.random,roster,wild.state.previous[group])});};
 function settle(v,{claimExpeditionFor}={}){
   const {economy:e,wild,pvp,tower,exped}=v;
+  const gains=[];
   for(const service of [wild,pvp,tower,exped]){
     service.sweep();
     for(const r of service.pending()){
       const grant=(p,credits,items={},cards=[],xp=[],hp=[])=>{
-        const result=e.grant(p,r.id,{credits,items,cards,xp:xp.map(x=>({...x,xp:x.xp*e.xpMultiplier(p)}))});
-        if(!result.duplicate&&hp.length)e.transaction(p,pl=>{for(const x of hp){const c=pl.cards.find(c=>c.uid===x.uid);if(c)c.hp=Math.min(x.hp,R.statsAt(c.id,c.level).HP);}});
+        const result=e.grant(p,r.id,{credits,items,cards,xp:xp.map(x=>({...x,xp:x.xp*e.xpMultiplier(p)})),hp});
+        if(!result.duplicate)gains.push(...(result.gains||[]).map(x=>({...x,player:p,receipt:r.id})));
       };
       if(service===wild){
-        const captured=r.captured&&!e.collection(r.player).some(card=>card.id===r.captured.id)&&ownerCount(e,r.captured.id)<3?[r.captured]:[];
+        const captured=r.captured&&canOwn(e,r.player,r.captured.id)?[r.captured]:[];
         grant(r.player,r.credits,{},captured,r.xp,r.cards);
         if(r.replace&&!wild.get(r.group))v.state.nextSpawn[r.group]=0;
       }else if(service===pvp){for(const p of r.players)grant(p.player,p.credits,{},[],p.xp,[]);}
-      else if(r.kind==='floorXP')grant(r.player,0,{},[],r.xp);
-      else if(r.kind==='towerResult')grant(r.player,r.rewards.credits,{super:r.rewards.superPacks,ascensionCores:r.rewards.ascensionCores},[],[],r.cards);
+      else if(r.kind==='floorXP')grant(r.player,0,{},[],r.xp,r.cards||[]);
+      else if(r.kind==='towerResult')grant(r.player,r.rewards.credits,{super:r.rewards.superPacks,ascensionCores:r.rewards.ascensionCores},[],[],e.info(r.player).receipts[`${r.id}:floor:${r.floorsCleared+(r.cleared?0:1)}`]?[]:r.cards);
       else if(r.kind==='expeditionCompleted'){
         if(r.player!==claimExpeditionFor)continue;
         grant(r.player,r.rewards.credits,{trainingMaterials:r.rewards.trainingMaterials,ascensionCores:r.rewards.ascensionCores});
@@ -50,22 +58,27 @@ function settle(v,{claimExpeditionFor}={}){
       service.acknowledge(r.id);
     }
   }
+  return gains;
 }
 const UI=require('./presentation.cjs');
 const P=require('./progression.cjs');
 const visualCard=(c,index)=>{const m=meta(c),stats=R.isBattleReady(c.id)?R.statsAt(c.id,c.level):null;return {
-  index:index+1,id:m.catalogId||m.sourceCardId||c.id,uid:c.uid,name:m.name,rarity:m.rarity,level:c.level,xp:c.xp||0,
+  index:index+1,id:m.catalogId||m.sourceCardId||c.id,uid:c.uid,battleId:R.isBattleReady(c.id)?R.resolveBattleId(c.id):null,name:m.name,rarity:m.rarity,level:c.level,xp:c.xp||0,
   xpNext:c.level===100?0:P.xpRequired(c.level),hp:stats?Math.min(c.hp??stats.HP,stats.HP):null,stats,artwork:R.cardArtwork(c.id)
 };};
 const cardReference=c=>{const m=meta(c);return m.catalogId||m.sourceCardId||c.id;};
-function battleReply(b,ctx,extra=''){return {text:UI.battleText(b,ctx,extra),battle:b};}
+function battleReply(b,ctx,extra='',rewards=''){return {text:UI.battleText(b,ctx,extra)+(rewards?'\n\n'+rewards:''),battle:b};}
+const rewardBlock=(outcome,gains)=>{const base=outcomeText(outcome);return [base|| (gains?'*BATTLE REWARDS*':''),gains].filter(Boolean).join('\n');};
+function xpText(gains,ctx){return gains.map(x=>`${meta({id:x.id}).name} · +${x.xp} XP${x.to>x.from?` · Lv.${x.from} → ${x.to}`:''}`).join('\n');}
 function outcomeText(outcome){
   if(!outcome)return '';
   const reward=outcome.rewards||outcome,lines=[];
   if(Number.isFinite(reward.credits)&&reward.credits>0)lines.push(`Credits earned: +${reward.credits}`);
   if(Number.isFinite(reward.superPacks)&&reward.superPacks>0)lines.push(`Super Packs: +${reward.superPacks}`);
   if(Number.isFinite(reward.ascensionCores)&&reward.ascensionCores>0)lines.push(`Ascension Cores: +${reward.ascensionCores}`);
-  if(outcome.captured){const card=meta(outcome.captured);lines.push(`Card claimed: ${card.name} · ${card.rarity}`);}
+  if(Array.isArray(outcome.players))for(const player of outcome.players){if(player.credits>0)lines.push(`${player.player===outcome.winner?'Winner':outcome.draw?'Draw participant':'Opponent'} credits: +${player.credits}`);}
+  if(outcome.captureBlocked)lines.push('Capture unavailable: the variant reached its three-owner limit.');
+  if(outcome.captured){const card=meta(outcome.captured);lines.push(`Card claimed: ${card.name} · ${card.rarity} · Lv.${outcome.captured.level}`);}
   return lines.length?`*BATTLE REWARDS*\n${lines.join('\n')}`:'';
 }
 const TOWER_TRANSITIONS={
@@ -89,6 +102,7 @@ function run(state,ctx,command,args){
   const p=ctx.player,g=ctx.group,pre=ctx.prefix+'cb ',a=args[0],n=num(a),info=()=>e.info(p),list=()=>e.collection(p),reply=text=>({text});
   const requireIdle=()=>{if(busy(p))throw Error('Finish your battle first');};
   const owned=i=>{const c=list()[i-1];if(!c)throw Error('Invalid collection index');return c;};
+  const deckUpdated=message=>{const view=run(state,ctx,'battledeck',[]);return {...view,text:message+'\n\n'+view.text};};
   const current=()=>{const m=pvp.active(p);if(m?.group===g)return {kind:'pvp',battle:m.battle};const w=wild.get(g);if(w?.battle?.sides[0].id===p)return {kind:'wild',battle:w.battle};const t=tower.active(p);if(t?.group===g)return {kind:'tower',battle:t.battle};throw Error('No active battle in this group');};
   let result;
   const requireDeck=(id)=>{
@@ -126,12 +140,15 @@ function run(state,ctx,command,args){
     const pageToken=args.at(-1),page=/^\d+$/.test(pageToken||'')?Number(pageToken):1;
     const query=(/^\d+$/.test(pageToken||'')?args.slice(0,-1):args).join(' ').toLowerCase();
     const matches=list().map((card,index)=>({card,index})).filter(({card})=>{const m=meta(card);return !query||matchesWords(`${m.name} ${m.series} ${m.rarity}`,query);});
-    const pages=Math.max(1,Math.ceil(matches.length/12));if(page<1||page>pages)throw Error(`Choose a page from 1 to ${pages}`);
-    const pageCards=matches.slice((page-1)*12,page*12);
-    const rows=pageCards.map(({card,index})=>{const c=visualCard(card,index);return `${String(index+1).padStart(2,'0')} │ ${c.name}\n   Lv.${c.level} · HP ${c.hp}/${c.stats.HP} · ATK ${c.stats.ATK}`;});
-    const start=matches.length?(page-1)*12+1:0,end=Math.min(page*12,matches.length);
+    const groups=new Map();for(const item of matches){const key=R.variantKey(item.card.id);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(item);}
+    const variants=[...groups.values()];
+    const pages=Math.max(1,Math.ceil(variants.length/12));if(page<1||page>pages)throw Error(`Choose a page from 1 to ${pages}`);
+    const pageGroups=variants.slice((page-1)*12,page*12);
+    const pageCards=pageGroups.map(group=>{const copies=group.map(({card,index})=>visualCard(card,index));return {...copies[0],copies:copies.map(({uid,index,level,xp,hp})=>({uid,index,level,xp,hp}))};});
+    const rows=pageCards.map(c=>c.copies.length===1?`${String(c.index).padStart(2,'0')} │ ${c.name}\n   Lv.${c.level}${c.stats?` · HP ${c.hp}/${c.stats.HP} · ATK ${c.stats.ATK}`:''}`:`${c.name} · ${c.rarity} ×${c.copies.length}\n   ${c.copies.map(x=>`#${x.index} Lv.${x.level}`).join(' · ')}`);
+    const start=variants.length?(page-1)*12+1:0,end=Math.min(page*12,variants.length);
     const hints=[page<pages?`${ctx.prefix}deck ${page+1} · Next`:null,`${ctx.prefix}card <number> · Details`].filter(Boolean).join('\n');
-    return {text:UI.title('YOUR DECK')+`\n\n${start}–${end} of ${matches.length} · Page ${page}/${pages}\n\n`+(rows.join('\n\n')||'No matching cards.')+(pageCards.length?`\n\n${hints}`:''),deckVisual:{kind:'collection',player:ctx.label(p),page,pages,total:matches.length,cards:pageCards.map(({card,index})=>visualCard(card,index))}};
+    return {text:UI.title('YOUR DECK')+`\n\n${start}–${end} of ${variants.length} · Page ${page}/${pages}${matches.length!==variants.length?` · ${matches.length} copies`:''}\n\n`+(rows.join('\n\n')||'No matching cards.')+(pageCards.length?`\n\n${hints}`:''),deckVisual:{kind:'collection',player:ctx.label(p),page,pages,total:matches.length,cards:pageCards}};
   }
   case 'catalog':{
     const pageToken=args.at(-1),page=/^\d+$/.test(pageToken||'')?Number(pageToken):1;
@@ -190,23 +207,23 @@ function run(state,ctx,command,args){
     const ensureReady=c=>{if(!c)throw Error('Card not found in your deck');if(!R.isBattleReady(c.id))throw Error('Battle Decks can only use battle-ready cards');if(exped.locked(p,c.uid))throw Error('Card is on expedition');return c;};
     if(args[0]==='add'){
       if(currentDeck.length>=4)throw Error(`Your Battle Deck already has four cards. Use ${ctx.prefix}battledeck replace <slot> <card number or ID>.`);
-      const c=ensureReady(findOwned(args.slice(1).join(' ')));if(currentDeck.some(x=>x.uid===c.uid))throw Error('That card is already in your Battle Deck');state.decks[p]=[...currentDeck.map(x=>x.uid),c.uid];return reply(`Added ${meta(c).name} to Battle Deck slot ${currentDeck.length+1}.`);
+      const c=ensureReady(findOwned(args.slice(1).join(' ')));if(currentDeck.some(x=>x.uid===c.uid))throw Error('That card is already in your Battle Deck');state.decks[p]=[...currentDeck.map(x=>x.uid),c.uid];return deckUpdated(`Added ${meta(c).name} to Battle Deck slot ${currentDeck.length+1}.`);
     }
     if(args[0]==='remove'){
-      const slot=num(args[1]);if(!Number.isInteger(slot)||slot<1||slot>currentDeck.length)throw Error('Invalid Battle Deck slot');state.decks[p]=currentDeck.filter((_,i)=>i!==slot-1).map(c=>c.uid);return reply(`Removed ${meta(currentDeck[slot-1]).name} from Battle Deck slot ${slot}.`);
+      const slot=num(args[1]);if(!Number.isInteger(slot)||slot<1||slot>currentDeck.length)throw Error('Invalid Battle Deck slot');state.decks[p]=currentDeck.filter((_,i)=>i!==slot-1).map(c=>c.uid);return deckUpdated(`Removed ${meta(currentDeck[slot-1]).name} from Battle Deck slot ${slot}.`);
     }
     if(args[0]==='replace'){
-      const slot=num(args[1]);if(!Number.isInteger(slot)||slot<1||slot>currentDeck.length)throw Error('Invalid Battle Deck slot');const c=ensureReady(findOwned(args.slice(2).join(' ')));if(currentDeck.some((x,i)=>i!==slot-1&&x.uid===c.uid))throw Error('That card is already in another Battle Deck slot');const next=currentDeck.map(x=>x.uid);next[slot-1]=c.uid;state.decks[p]=next;return reply(`Battle Deck slot ${slot} now uses ${meta(c).name}.`);
+      const slot=num(args[1]);if(!Number.isInteger(slot)||slot<1||slot>currentDeck.length)throw Error('Invalid Battle Deck slot');const c=ensureReady(findOwned(args.slice(2).join(' ')));const next=currentDeck.map(x=>x.uid),existing=next.indexOf(c.uid);if(existing>=0&&existing!==slot-1){[next[slot-1],next[existing]]=[next[existing],next[slot-1]];}else next[slot-1]=c.uid;state.decks[p]=next;return deckUpdated(`Battle Deck slot ${slot} now uses ${meta(c).name}.`);
     }
     if(args[0]==='auto'){
-      const rarityRank=new Map(R.rarities.map((r,i)=>[r,i]));const cards=list().filter(c=>R.isBattleReady(c.id)&&!exped.locked(p,c.uid)).sort((a,b)=>b.level-a.level||(rarityRank.get(meta(b).rarity)||0)-(rarityRank.get(meta(a).rarity)||0)||R.statsAt(b.id,b.level).ATK-R.statsAt(a.id,a.level).ATK).slice(0,4);if(!cards.length)throw Error(`No available battle-ready cards. Use ${ctx.prefix}starter`);state.decks[p]=cards.map(c=>c.uid);return reply(`Battle Deck automatically selected: ${cards.map(c=>meta(c).name).join(', ')}.`);
+      const rarityRank=new Map(R.rarities.map((r,i)=>[r,i]));const cards=list().filter(c=>R.isBattleReady(c.id)&&!exped.locked(p,c.uid)).sort((a,b)=>b.level-a.level||(rarityRank.get(meta(b).rarity)||0)-(rarityRank.get(meta(a).rarity)||0)||R.statsAt(b.id,b.level).ATK-R.statsAt(a.id,a.level).ATK).slice(0,4);if(!cards.length)throw Error(`No available battle-ready cards. Use ${ctx.prefix}starter`);state.decks[p]=cards.map(c=>c.uid);return deckUpdated(`Battle Deck automatically selected: ${cards.map(c=>meta(c).name).join(', ')}.`);
     }
     if(args.length>4||new Set(args.map(num)).size!==args.length)throw Error('Select 1–4 distinct collection numbers');
     const cards=args.map(x=>owned(num(x)));
     if(cards.some(c=>!R.isBattleReady(c.id)))throw Error('Decks can only use battle-ready cards');
     if(cards.some(c=>exped.locked(p,c.uid)))throw Error('Card is on expedition');
     state.decks[p]=cards.map(c=>c.uid);
-    return reply('Battle Deck updated.');
+    return deckUpdated('Battle Deck updated.');
   }
   case 'swap':{
     requireIdle();
@@ -219,7 +236,7 @@ function run(state,ctx,command,args){
     const next=currentDeck.map(c=>c.uid);
     [next[i-1],next[j-1]]=[next[j-1],next[i-1]];
     state.decks[p]=next;
-    return reply(`Swapped Deck slot ${i} (${meta(currentDeck[i-1]).name}) with Deck slot ${j} (${meta(currentDeck[j-1]).name}).`);
+    return deckUpdated(`Swapped Deck slot ${i} (${meta(currentDeck[i-1]).name}) with Deck slot ${j} (${meta(currentDeck[j-1]).name}).`);
   }
   case 't2col':{
     requireIdle();
@@ -242,7 +259,7 @@ function run(state,ctx,command,args){
       next[deckIdx-1]=colCard.uid;
     }
     state.decks[p]=next;
-    return reply(`Swapped Deck slot ${deckIdx} (${meta(deckCard).name}) with Collection #${colIdx} (${meta(colCard).name}).`);
+    return deckUpdated(`Swapped Deck slot ${deckIdx} (${meta(deckCard).name}) with Collection #${colIdx} (${meta(colCard).name}).`);
   }
   case 'card':{
     const c=owned(n);
@@ -267,8 +284,9 @@ function run(state,ctx,command,args){
     return displayCard(`${heading}\n\n${c.name}\nLv. ${w.card.level} · ${c.rarity} · ${c.type}\n\n${ctx.prefix}claim — Challenge`,c.id);
   }
   case 'claim':{
+    const encounter=wild.get(g);if(encounter&&!canOwn(e,p,encounter.card.id))throw Error('This variant already has three owners. Only existing owners may claim another copy.');
     result=wild.claim(g,p,requireDeck(p));
-    settle(v);
+    const gains=settle(v);
     const intro=[
       '*CARD BATTLE*',
       '',
@@ -279,10 +297,11 @@ function run(state,ctx,command,args){
       '',
       '*BATTLE STARTING...*'
     ].join('\n');
-    const outcomeLine=outcomeText(result.outcome);
+    if(result.outcome?.captured&&!e.collection(p).some(c=>c.uid===result.outcome.captured.uid)){result.outcome.captured=null;result.outcome.captureBlocked=true;}
+    const outcomeLine=rewardBlock(result.outcome,xpText(gains,ctx));
     return {
       text: intro,
-      followUp: battleReply(result.battle,ctx,outcomeLine),
+      followUp: battleReply(result.battle,ctx,'',outcomeLine),
     };
   }
   case 'pvp':
@@ -297,7 +316,7 @@ function run(state,ctx,command,args){
     return {...reply(`*⚔️ PVP CHALLENGE!*\n\n${ctx.label(p)} has challenged ${ctx.label(ctx.target)} to a card battle!\n\n> ${ctx.prefix}pvp accept\n> ${ctx.prefix}pvp decline\n\n_Challenge expires in 60 seconds._`),asset:'thumbnails/pvp-challenge.jpg'};
   case 'tower':{
     if(a==='start'){
-      requireDeck(p);result=tower.start(g,p);
+      requireDeck(p);result=tower.start(g,p);if(result.awaitingNext)return battleReply(result.battle,ctx,`Floor ${result.floor} cleared. Use ${ctx.prefix}next.`);
       return {...battleReply(result.battle,ctx,towerTransition(result.floor)),towerFloor:result.floor};
     }
     const ti=tower.info(p);
@@ -340,24 +359,35 @@ function run(state,ctx,command,args){
   case 'openpack':case 'openspack':{const r=e.open(p,command==='openpack'?'universal':'super');return displayCard(UI.title('PACK OPENED')+'\n\n'+r.cards.map(cardLine).join('\n')+`\n\nUse ${ctx.prefix}cards to view your collection.`,r.cards[0].id);}
   case 'bag':return reply(`Credits: ${info().credits}\n`+itemKeys.map((k,i)=>`${i+1}. ${k}: ${info().items[k]||0}`).join('\n')+`\n${pre}use <number> [move index]`);
   case 'use':{const key=itemKeys[n-1]||a;if(key==='xpBooster'){requireIdle();e.activateBooster(p);return reply('XP Booster active for 10 minutes.');}if(!itemKeys.includes(key))throw Error('Unknown item');const cur=current();if(cur.kind==='pvp')throw Error('Consumables disabled in PvP');if(!(info().items[key]>0))throw Error('Insufficient inventory');const cmd={type:'item',key,index:num(args[1])};result=cur.kind==='wild'?wild.act(g,p,cmd):tower.act(g,p,cmd);if(result.battle.phase!=='cancelled')e.transaction(p,pl=>e.spend(pl,key));break;}
-  case 'merge':{requireIdle();if(args.length!==3||new Set(args.map(num)).size!==3)throw Error('Select three distinct card indices');const cards=args.map(x=>owned(num(x)));if(cards.some(c=>!R.isBattleReady(c.id)))throw Error('Merging requires battle-ready cards');if(cards.some(c=>c.id!==cards[0].id||exped.locked(p,c.uid)))throw Error('Cards must be identical and available');const target=R.getCard(R.resolveBattleId(cards[0].id)).mergeTarget;if(!target)throw Error('No higher-rarity version available');const selectedIds=new Set(cards.map(c=>c.uid));const uid=randomUUID();const best=cards.sort((a,b)=>b.level-a.level||b.xp-a.xp)[0];e.transaction(p,pl=>{pl.cards=pl.cards.filter(c=>!cards.some(x=>x.uid===c.uid));pl.cards.push({id:target,uid,level:best.level,xp:best.xp});});if(state.decks[p]?.some(id=>selectedIds.has(id))){
-    state.decks[p]=[...new Set(state.decks[p].map(id=>selectedIds.has(id)?uid:id))];
-  }return reply('Merged into '+R.getCard(target).name);}
+  case 'merge':{
+    requireIdle();const costs=[50,75,100,200,400];
+    if(!args.length)return reply(`*CARD MERGE*\nSpirit Orbs: ${ctx.orbs??0}\n${R.rarities.slice(0,-1).map((r,i)=>`${r} → ${R.rarities[i+1]}: ${costs[i]} Orbs`).join('\n')}\nUse ${ctx.prefix}merge <index> <index> <index>`);
+    if(args.length!==3||new Set(args.map(num)).size!==3)throw Error('Select three distinct card indices');
+    const cards=args.map(x=>owned(num(x)));if(cards.some(c=>R.variantKey(c.id)!==R.variantKey(cards[0].id)||exped.locked(p,c.uid)))throw Error('Cards must be identical and available');
+    const best=cards.sort((a,b)=>b.level-a.level||(b.xp||0)-(a.xp||0))[0],target=R.mergeNext(best.id),cost=costs[R.rarities.indexOf(meta(best).rarity)];
+    if(!Number.isSafeInteger(ctx.orbs)||ctx.orbs<cost)throw Error(`Insufficient Spirit Orbs: need ${cost}, have ${ctx.orbs??0}`);
+    if(!canOwn(e,p,target))throw Error('The upgraded variant already has three owners');
+    const selectedIds=new Set(cards.map(c=>c.uid)),uid=randomUUID();
+    e.transaction(p,pl=>{pl.cards=pl.cards.filter(c=>!selectedIds.has(c.uid));pl.cards.push({id:target,uid,level:best.level,xp:best.xp||0});});
+    if(state.decks[p]?.some(id=>selectedIds.has(id)))state.decks[p]=[...new Set(state.decks[p].map(id=>selectedIds.has(id)?uid:id))];
+    const m=meta({id:target});return {...displayCard(`*CARD MERGED*\n${m.name} · ${m.rarity} · Lv.${best.level}\n✨ Orbs used: ${cost}\nOrbs remaining: ${ctx.orbs-cost}`,target),orbCost:cost};
+  }
   default:throw Error('Unknown Card Battle command. '+pre+'help');}
-  settle(v);
+  const gains=settle(v);
+  const gained=xpText(gains,ctx);
   if(result.playerEvents)result.battle.events=[...result.playerEvents,...result.battle.events.filter(x=>!result.playerEvents.some(y=>JSON.stringify(x)===JSON.stringify(y)))];
   if(result.events)result.battle.events=result.events;
   const outcome=result.outcome;
+  if(outcome?.captured&&!e.collection(p).some(c=>c.uid===outcome.captured.uid)){outcome.captured=null;outcome.captureBlocked=true;}
   if(result.awaitingNext){
-    const team=result.battle.sides[0].cards;
-    const xp=(result.events.find(e=>e.type==='floorCleared')?.xp||[]).map(x=>{const card=team.find(c=>c.uid===x.uid);return `${card?meta(card).name:'Card'} earned ${x.xp} XP`;}).join('\n');
-    return battleReply(result.battle,ctx,`🏰 *CARD TOWER*\n\n━━━━━━━━━━━━━━━━━━\n\n*FLOOR ${result.floor} CLEARED!*\n\nThe enemy has been defeated!\n\n*REWARDS OBTAINED*\n\n${xp||'Card XP retained'}\n\n━━━━━━━━━━━━━━━━━━\n\n*The show goes on!*\n\nType \`${ctx.prefix}next\` to proceed to Floor ${result.floor+1}.`);
+    const xp=gained;
+    return battleReply(result.battle,ctx,`🏰 *CARD TOWER*\n\n━━━━━━━━━━━━━━━━━━\n\n*FLOOR ${result.floor} CLEARED!*\n\nThe enemy has been defeated!\n\n*The show goes on!*\n\nType \`${ctx.prefix}next\` to proceed to Floor ${result.floor+1}.`,rewardBlock(null,xp));
   }
   if(outcome&&result.battle?.mode==='tower'){
-    if(outcome.cleared)return battleReply(result.battle,ctx,`🏰 *CARD TOWER*\n\n━━━━━━━━━━━━━━━━━━\n\n*🏆 TOWER CONQUERED!*\n\nIncredible! You have conquered all 10 floors of the Card Tower!\n\n━━━━━━━━━━━━━━━━━━\n*FINAL REWARDS*\n\n- Credits: ${outcome.rewards.credits}\n- Ascension Core: ${outcome.rewards.ascensionCores}\n- Super Pack × ${outcome.rewards.superPacks}\n\n*RUN SUMMARY*\n\nFloors Cleared: 10/10\nEnemies Defeated: ${outcome.enemiesDefeated}/30`);
-    return battleReply(result.battle,ctx,`🏰 *CARD TOWER*\n\n━━━━━━━━━━━━━━━━━━\n\n❌ *FLOOR FAILED!*\n\nYour entire team has been defeated!\n\nYou couldn't clear Floor ${result.floor}.\n\n*RUN SUMMARY*\n\nHighest Floor Cleared: ${outcome.floorsCleared}\nEnemies Defeated: ${outcome.enemiesDefeated}\n\n> Your Tower progress has been reset.\n> Your earned Card XP has been retained.\n> You can challenge the Tower again tomorrow!`);
+    if(outcome.cleared)return battleReply(result.battle,ctx,`🏰 *CARD TOWER*\n\n━━━━━━━━━━━━━━━━━━\n\n*🏆 TOWER CONQUERED!*\n\nIncredible! You have conquered all 10 floors of the Card Tower!\n\n*RUN SUMMARY*\n\nFloors Cleared: 10/10\nEnemies Defeated: ${outcome.enemiesDefeated}/30`,rewardBlock(outcome,gained));
+    return battleReply(result.battle,ctx,`🏰 *CARD TOWER*\n\n━━━━━━━━━━━━━━━━━━\n\n❌ *FLOOR FAILED!*\n\nYour entire team has been defeated!\n\nYou couldn't clear Floor ${result.floor}.\n\n*RUN SUMMARY*\n\nHighest Floor Cleared: ${outcome.floorsCleared}\nEnemies Defeated: ${outcome.enemiesDefeated}\n\n> Your Tower progress has been reset.\n> Your earned Card XP has been retained.\n> You can challenge the Tower again tomorrow!`,rewardBlock(outcome,gained));
   }
-  return battleReply(result.battle,ctx,[result.dialogue,result.floor?`Floor ${result.floor}`:'',outcomeText(outcome)].filter(Boolean).join('\n'));
+  return battleReply(result.battle,ctx,[result.dialogue,result.floor?`Floor ${result.floor}`:''].filter(Boolean).join('\n'),rewardBlock(outcome,gained));
 }
 function tick(state){const v=services(state),notices=[];v.exped.sweep();settle(v);for(const [group,due] of Object.entries(state.nextSpawn)){if(!group.endsWith('@g.us')||Date.now()<due||v.wild.get(group))continue;if(due===0){state.nextSpawn[group]=Date.now()+state.settings.spawnCooldownMs;continue;}state.nextSpawn[group]=Date.now()+state.settings.spawnCooldownMs;if(Math.random()>state.settings.spawnChance)continue;const r=spawnAvailable(v.economy,v.wild,group);const c=v.wild.get(group).card;notices.push({group,...displayCard(`*WILD CARD SPOTTED*\n\n${r.name}\nLv. ${r.level} · ${r.rarity} · ${r.type}\n\n.claim — Challenge`,c.id)});}return notices;}
 module.exports={run,services,settle,tick};

@@ -1,0 +1,17 @@
+const A=require('node:assert/strict'),R=require('./registry.cjs'),M=require('./moves.cjs'),B=require('./battle.cjs'),adapter=require('./adapter.cjs');
+const id=R.list()[0].id,other=R.list()[1].id;
+const card=(id,uid,level,xp=0)=>({id,uid,level,xp});
+const ctx={player:'p',group:'test@g.us',prefix:'.',label:x=>x,orbs:100};
+let state={};let e=adapter.services(state).economy;
+e.grant('p','initial',{cards:[card(id,'one',2),card(id,'two',6),card(id,'three',24,10),card(other,'four',5)]});
+const run=(cmd,args=[],over={})=>adapter.run(state,{...ctx,...over},cmd,args);
+let deck=run('deck');A.equal(deck.deckVisual.cards.length,2);A.equal(deck.deckVisual.total,4);A.deepEqual(deck.deckVisual.cards[0].copies.map(c=>c.level),[2,6,24]);A.match(deck.text,/#1 Lv.2 · #2 Lv.6 · #3 Lv.24/);
+A.equal(run('battledeck',['1','2','3','4']).deckVisual.cards.length,4);
+A.throws(()=>run('merge',['1','2','3'],{orbs:49}),/Insufficient/);A.equal(e.collection('p').length,4);
+A.throws(()=>run('merge',['1','2','4']),/identical/);
+const merged=run('merge',['1','2','3']);A.equal(merged.orbCost,50);let c=e.collection('p').find(x=>x.id.startsWith('evolved:'));A.equal(c.level,24);A.equal(c.xp,10);A.equal(R.getCard(c.id).rarity,'Uncommon');A.equal(R.cardArtwork(c.id).imageUrl,R.cardArtwork(id).imageUrl);A.ok(R.statsAt(c.id,24).HP>R.statsAt(id,24).HP);A.equal(M.initial(c.id,24).length,4);A.equal(B.createBattle([{id:'p',cards:[c]},{id:'q',cards:[card(other,'q',5)]}]).sides[0].cards[0].id,c.id);
+state=JSON.parse(JSON.stringify(state));A.equal(run('card',['2']).text.includes('Uncommon'),true);
+e=adapter.services(state).economy; e.grant('p','another',{cards:[card(id,'five',2)]});e.grant('q','q',{cards:[card(id,'q1',1)]});e.grant('r','r',{cards:[card(id,'r1',1)]});e.grant('s','s',{cards:[card(other,'s1',1)]});
+let v=adapter.services(state);v.wild.spawn(ctx.group,{id,level:7});A.throws(()=>run('claim',[],{player:'s'}),/three owners/);run('claim');v=adapter.services(state);const w=v.wild.get(ctx.group);w.battle.phase='ended';w.battle.winner='p';v.wild.finish(ctx.group,w);adapter.settle(v);A.equal(e.collection('p').filter(c=>R.variantKey(c.id)===R.variantKey(id)).length,2);A.ok(e.collection('p').some(c=>c.id===id&&c.level===7));
+const pieck=R.collectibleList().find(c=>c.name==='Pieck Finger');e.grant('z','pieck',{cards:[card(pieck.id,'p1',2),card(pieck.id,'p2',6),card(pieck.id,'p3',24)]});const z=run('merge',['1','2','3'],{player:'z'});A.equal(z.orbCost,50);A.match(run('card',['1'],{player:'z'}).text,/Uncommon/);A.equal(R.isBattleReady(e.collection('z')[0].id),false);
+console.log('Grouped collection, independent copies, merge costs, evolved combat, ownership cap and duplicate captures passed');
