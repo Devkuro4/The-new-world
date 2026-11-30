@@ -5,7 +5,7 @@ import { PLAY_LIMIT } from './apifyAudio.ts';
 import { broadcastHiddenAnnouncement, hiddenAnnouncementText } from './hiddenAnnouncement.ts';
 const activePlayUsers = new Set<string>();
 const lastPlay = new Map<string,number>();
-import { applyTextUi } from './textUi.ts';
+import { applyTextUi, compactBotSpacing } from './textUi.ts';
 import { groupOf } from './community.ts';
 import { isPartyKind } from './partyGames.ts';
 import { loadCardArtwork } from './cardBattleArtwork.ts';
@@ -81,7 +81,7 @@ const cardBattleTimer = setInterval(async () => {
     for (const notice of tickCardBattle()) {
       if (!notice.group.endsWith('@g.us') || !cachedGroups.some(g => g.id === notice.group)) continue;
       try {
-        const text = notice.text.replace(/\.(?:cb )?claim/g, `${botState.config.prefix || '.'}claim`);
+        const text = compactBotSpacing(notice.text.replace(/\.(?:cb )?claim/g, `${botState.config.prefix || '.'}claim`));
         const image = notice.artwork ? await loadCardArtwork(notice.artwork) : undefined;
         if (image) {
           try {
@@ -499,6 +499,7 @@ export async function sendBotReply(
   const setupGame = reply.privateMessages?.length && reply.handler === 'Mafia' ? botState.activeMafia[remoteJid] : undefined;
   if (reply.privateMessages?.length && reply.handler === 'Mafia' && !setupGame) return;
   if(['Hot Potato','Mafia','Party Games','Game Guide'].includes(reply.handler)) reply={...reply,text:applyTextUi(reply.text)};
+  if (!reply.handler.startsWith('Groq AI') && reply.handler !== 'Menu') reply = {...reply, text: compactBotSpacing(reply.text), imageCaption: reply.imageCaption === undefined ? undefined : compactBotSpacing(reply.imageCaption)};
   const normalized = normalizeMentions(reply.text, mentions);
   mentions = normalized.mentions;
   reply = { ...reply, text: normalized.text, imageCaption: reply.imageCaption ? normalizeMentions(reply.imageCaption, [...(reply.mentions || []), ...mentions]).text : undefined };
@@ -534,7 +535,7 @@ export async function sendBotReply(
   let finalText = reply.text;
   if (reply.handler !== 'Menu' && reply.buttons && reply.buttons.length > 0 && !finalText.includes('▎↳')) {
     const quickLines = reply.buttons.map((b) => `${b.command} (${b.label})`).join(' · ');
-    finalText = `${finalText}\n\n─────────────\n\n${quickLines}`;
+    finalText = `${finalText}\n─────────────\n${quickLines}`;
   }
 
   let imageSent = false;

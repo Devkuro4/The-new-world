@@ -41,7 +41,7 @@ import {
   type PlayerProfile,
 } from '../src/shared/botSchema.ts';
 import { askGroqText, hasGroqKey, GROQ_MODEL, type GroqChatMessage } from './groqClient.ts';
-import { applyTextUi, buildMenuUi, formatDesignERail } from './textUi.ts';
+import { applyTextUi, buildMenuUi, formatDesignERail, compactBotSpacing } from './textUi.ts';
 import { ASSET_DIR, getCommandPreviewPath, getThumbImageUrl, MENU_IMAGE_URL, resolveThumbKey } from './assets.ts';
 import {
   deletePlayerAvatar,
@@ -744,7 +744,7 @@ function buildProfileTextUi(player: PlayerProfile): string {
   const x=extra(botState.community,player.id);
   const guild=Object.values(botState.community.groups).flatMap(g=>Object.values(g.guilds)).find(g=>Object.hasOwn(g.members,player.id))?.name||player.guild||'None';
   const partner=x.partner?communityTag(x.partner).text:'None';
-  return `*「 👤 PLAYER PROFILE 」*\n\n${communityTag(player.id).jid?communityTag(player.id).text:player.name}\n\n─────────────\n\n💰 Wallet: ${player.wallet.toLocaleString()}\n\n🏦 Bank: ${player.bank.toLocaleString()}\n\n💍 Partner: ${partner}\n\n⚔️ Guild: ${guild}\n\n💼 Job: ${x.job||'Courier'}\n\n🏆 Games won: ${x.wins||0}\n\n─────────────\n\n${botState.config.prefix}achievements · ${botState.config.prefix}titles`;
+  return `*「 👤 PLAYER PROFILE 」*\n${communityTag(player.id).jid?communityTag(player.id).text:player.name}\n─────────────\n💰 Wallet: ${player.wallet.toLocaleString()}\n🏦 Bank: ${player.bank.toLocaleString()}\n💍 Partner: ${partner}\n⚔️ Guild: ${guild}\n💼 Job: ${x.job||'Courier'}\n🏆 Games won: ${x.wins||0}\n─────────────\n${botState.config.prefix}achievements · ${botState.config.prefix}titles`;
 }
 
 async function resolveCommandMediaBytes(
@@ -1835,8 +1835,8 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
 
     reply = {
       ...reply,
-      text: finalText,
-      imageCaption: finalCaption,
+      text: (reply.handler.startsWith('Groq AI') || reply.handler === 'Menu') ? finalText : compactBotSpacing(finalText),
+      imageCaption: finalCaption === undefined || reply.handler === 'Menu' ? finalCaption : compactBotSpacing(finalCaption),
       thumbnail: cmdDef.category === 'Games' ? undefined : reply.thumbnail || buildCommandThumbnail(cmdDef, prefix),
     };
     recordLog(params, input, reply, Date.now() - started);

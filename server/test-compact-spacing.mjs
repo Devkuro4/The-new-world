@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {compactBotSpacing,formatDesignERail,buildMenuUi} from './textUi.ts';
+const input='*「 👤 PLAYER PROFILE 」*\n\n@123\n\n─────────────\n\n💰 Wallet: 15,000\n\n🏦 Bank: 45,000\n\n─────────────\n\n.titles';
+assert.equal(compactBotSpacing(input),input.replaceAll('\n\n','\n'));
+assert.equal(compactBotSpacing('Night falls.\n\nThe village wakes.'),'Night falls.\n\nThe village wakes.');
+assert.equal(compactBotSpacing('```\na\n\nb\n```'),'```\na\n\nb\n```');
+assert.equal(compactBotSpacing(compactBotSpacing(input)),compactBotSpacing(input));
+assert.ok(!formatDesignERail({title:'Balance',rows:[{label:'Wallet',value:'100'},{label:'Bank',value:'200'}],footer:'.bank'}).includes('\n\n'));
+const menu=buildMenuUi({title:'Commands',botName:'Pieck',prefix:'.',groups:[{category:'General',commands:['p','menu']},{category:'Economy',commands:['balance','daily']}],example:''});
+assert.ok(menu.body.includes('*⚙ GENERAL*\n.p\n.menu'));
+assert.equal(menu.caption,menu.body);
+console.log('Compact spacing tests passed');

@@ -1,6 +1,6 @@
 import type {PlayerProfile, BotReplyPayload, GroupSettings} from '../src/shared/botSchema.ts';
 export const SEP='─────────────';
-export const panel=(title:string,rows:string[],footer?:string)=>`*「 ${title} 」*\n\n${SEP}\n\n${rows.join('\n\n')}${footer?`\n\n${SEP}\n\n${footer}`:''}`;
+export const panel=(title:string,rows:string[],footer?:string)=>`*「 ${title} 」*\n${SEP}\n${rows.join('\n')}${footer?`\n${SEP}\n${footer}`:''}`;
 const day=(n=Date.now())=>new Date(n+3600000).toISOString().slice(0,10);
 const num=(n:number)=>n.toLocaleString('en-US');
 const DAY=86400000;

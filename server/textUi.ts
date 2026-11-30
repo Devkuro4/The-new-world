@@ -68,13 +68,13 @@ export function formatDesignERail(opts: {
   rows: Array<{ label?: string; value?: string; text?: string; dividerAfter?: boolean }>;
   footer?: string;
 }): string {
-  const lines = [`*「 ${stripMarkup(opts.title).toUpperCase()} 」*`, '', '─────────────', ''];
+  const lines = [`*「 ${stripMarkup(opts.title).toUpperCase()} 」*`, '─────────────'];
   for (const row of opts.rows) {
-    if (row.text !== undefined) lines.push(row.text, '');
-    else if (row.label !== undefined) lines.push(`${withLabelIcon(stripMarkup(row.label))}${row.value ? ': '+row.value : ''}`, '');
-    if(row.dividerAfter) lines.push('─────────────','');
+    if (row.text !== undefined) lines.push(row.text);
+    else if (row.label !== undefined) lines.push(`${withLabelIcon(stripMarkup(row.label))}${row.value ? ': '+row.value : ''}`);
+    if(row.dividerAfter) lines.push('─────────────');
   }
-  if(opts.footer) lines.push('─────────────','',opts.footer);
+  if(opts.footer) lines.push('─────────────',opts.footer);
   return lines.join('\n').trim();
 }
 
@@ -107,16 +107,16 @@ export function buildMenuUi(opts: {
     : opts.groups;
   const lines = [...header];
   if (opts.activeNotice) {
-    lines.push('', '─────────────', '', `*${opts.activeNotice.title.toUpperCase()}*`, opts.activeNotice.message);
+    lines.push('', '─────────────', `*${opts.activeNotice.title.toUpperCase()}*`, opts.activeNotice.message);
   } else {
     for (const group of groups) {
       if (!group.commands.length && !group.underDevelopment) continue;
       const heading = `${CATEGORY_ICONS[group.category] || '•'} ${group.category.toUpperCase()}`;
-      lines.push('', '─────────────', '', `*${heading}*`, '', ...group.commands.map(cmd => `${opts.prefix}${cmd}`));
+      lines.push('', '─────────────', `*${heading}*`, ...group.commands.map(cmd => `${opts.prefix}${cmd}`));
       if (!group.commands.length) lines.push('Under development');
     }
   }
-  lines.push('', '─────────────');
+  lines.push('─────────────');
   const body = lines.join('\n');
   return { caption: body, body };
 }
@@ -255,4 +255,25 @@ export function applyTextUi(text:string):string {
  const normalized=/HOT POTATO/i.test(title)?`🥔 ${title.replace(/🥔/gu,'').trim().toUpperCase()} 🥔`:title.toUpperCase();
  const body=lines.slice(1).map(l=>l.replace(/^▎\s*/,'').replace(/^↳\s*/,'').replace(/^┃\s*▸?\s*/,'').replace(/^┣\s*/,'').replace(/ ❯ /,': ')).filter(l=>!/^[-━┈─]{4,}$/.test(l)&&!/^┗━+$/.test(l));
  return `*「 ${normalized} 」*\n\n─────────────\n\n${body.join('\n').replace(/\n{3,}/g,'\n\n').trim()}`;
+}
+
+/** Compact structured bot output without changing wording, mentions or prose paragraphs. */
+export function compactBotSpacing(text: string): string {
+  if (!text || text.includes(FENCE)) return text;
+  const divider = (line: string) => /^[─━┈—-]{4,}$/u.test(line.trim());
+  const heading = (line: string) => /^\*?「.+」\*?$|^▎✦.+✦$/u.test(line.trim());
+  const row = (line: string) => /^(?:[\p{Extended_Pictographic}\u2600-\u27BF]\uFE0F?\s*)?\*?[\p{L}][\p{L}\p{N} /&()_-]{0,35}\*?:/u.test(line.trim()) || /^\s*(?:[•❯┣┃▎]|\d+[.)]\s)/u.test(line);
+  const mention = (line: string) => /^@[^\s]+$/u.test(line.trim());
+  const lines = text.split('\n');
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim()) { out.push(line); continue; }
+    let next = i + 1;
+    while (next < lines.length && !lines[next].trim()) next++;
+    const a = out[out.length - 1] || '', b = lines[next] || '';
+    if (a && b && !divider(a) && !divider(b) && !heading(a) && !(row(a) && row(b)) && !(mention(a) && row(b))) out.push('');
+    i = next - 1;
+  }
+  return out.join('\n');
 }
