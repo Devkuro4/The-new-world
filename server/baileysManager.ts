@@ -1,4 +1,4 @@
-import {canUpload,reserveUpload,countTraffic,bandwidthMode} from './bandwidth.ts';
+import {canUpload,reserveUpload,countTraffic,bandwidthMode,bandwidthGuardEnabled} from './bandwidth.ts';
 import {getMediaRef,saveMediaRef,forgetMediaRef} from './mediaReferences.ts';
 import {createCanvas,loadImage} from '@napi-rs/canvas';
 import { PLAY_LIMIT } from './apifyAudio.ts';
@@ -31,7 +31,8 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import { botState, handleIncomingMessage, aiReplyThreads, tickCardBattle, tickGroupGames, findCommand, takeAfkReturn, markMafiaReopen, clearMafiaReopen, gameClock, deferGameClock, finishMafiaRoleSetup, cancelPartyRoleSetup, persistState, groupSettingsFor, recordGroupMessage, recordGroupJoin } from './botEngine.ts';
-import { getCommandImageBuffer, resolveLocalAsset } from './assets.ts';
+import { compactPreviewContent, sendCompactOrImage } from './compactPreview.ts';
+import { getThumbBufferByKey, getCommandImageBuffer, resolveLocalAsset } from './assets.ts';
 import type { BotReplyPayload, CommandRole } from '../src/shared/botSchema.ts';
 
 export type BaileysConnectionStatus = 'disconnected' | 'connecting' | 'pairing' | 'connected' | 'error';
@@ -421,7 +422,7 @@ async function relayReference(sock:WASocket,jid:string,key:string,kind:'audio'|'
   }catch{forgetMediaRef(account,key);return false;}
 }
 async function compressImage(bytes:Buffer){
-  try{const image=await loadImage(bytes);const reduced=bandwidthMode()!=='Normal';const max=reduced?700:1000;const scale=Math.min(1,max/Math.max(image.width,image.height));const c=createCanvas(Math.max(1,Math.round(image.width*scale)),Math.max(1,Math.round(image.height*scale)));const ctx=c.getContext('2d');ctx.fillStyle='#111111';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(image,0,0,c.width,c.height);const out=c.toBuffer('image/jpeg',reduced?65:82);return out.length<bytes.length||scale<1?out:bytes;}catch{return bytes;}
+  try{const image=await loadImage(bytes);const reduced=bandwidthGuardEnabled()&&bandwidthMode()!=='Normal';const max=reduced?700:1000;const scale=Math.min(1,max/Math.max(image.width,image.height));const c=createCanvas(Math.max(1,Math.round(image.width*scale)),Math.max(1,Math.round(image.height*scale)));const ctx=c.getContext('2d');ctx.fillStyle='#111111';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(image,0,0,c.width,c.height);const out=c.toBuffer('image/jpeg',reduced?65:82);return out.length<bytes.length||scale<1?out:bytes;}catch{return bytes;}
 }
 function installBandwidthGuard(sock:WASocket){
   const original=sock.sendMessage.bind(sock);
@@ -430,7 +431,7 @@ function installBandwidthGuard(sock:WASocket){
     const bucket=content.audio?'audio':content.image?'images':content.video||content.document||content.sticker?'reactions':undefined;
     if(bucket){const value=content.audio||content.image||content.video||content.document||content.sticker;
       // All ordinary bot media paths pass buffers. Unknown lengths are blocked to avoid an unbounded upload.
-      if(!Buffer.isBuffer(value)||!reserveUpload(bucket,value.length))throw new Error('Monthly media bandwidth protection is active.');
+      if(Buffer.isBuffer(value)){if(!reserveUpload(bucket,value.length))throw new Error('Monthly media bandwidth protection is active.');}else if(bandwidthGuardEnabled()){throw new Error('Unknown media size under bandwidth protection.');}
     }else{countTraffic('other',Math.min(64_000,Buffer.byteLength(JSON.stringify(content)))+512);}
     return original(jid,content,options);
   }) as WASocket['sendMessage'];
@@ -538,40 +539,6 @@ export async function sendBotReply(
 
   let imageSent = false;
 
-  // Fast path: a text message with the thumbnail embedded in it. Nothing is uploaded to WhatsApp's
-  // media servers, so it arrives faster but looks like a link preview. Off by default: set PLAY_THUMB=card to enable it.
-  if (reply.handler !== 'Apify' && reply.imageUrl && reply.cardLink && process.env.PLAY_THUMB?.trim().toLowerCase() === 'card') {
-    try {
-      const res = await fetch(reply.imageUrl, { signal: AbortSignal.timeout(4_000) });
-      if (res.ok) {
-        const thumbnail = Buffer.from(await res.arrayBuffer());
-        const caption = (reply.imageCaption || reply.text).slice(0, 200);
-        const cardMessage = await sock.sendMessage(
-          remoteJid,
-          {
-            text: caption,
-            contextInfo: {
-              externalAdReply: {
-                title: caption,
-                body: 'YouTube',
-                thumbnail,
-                mediaType: 1,
-                renderLargerThumbnail: true,
-                showAdAttribution: false,
-                sourceUrl: reply.cardLink,
-              },
-            },
-          },
-          { quoted }
-        );
-        trackSentId(cardMessage?.key?.id);
-        imageSent = true;
-      }
-    } catch {
-      // Fall back to the normal image below.
-    }
-  }
-
   if ((reply.imageBuffer || reply.imageUrl) && !imageSent) {
     try {
       let imgPayload: Buffer | null = reply.imageBuffer ? Buffer.from(reply.imageBuffer) : null;
@@ -617,10 +584,9 @@ export async function sendBotReply(
   const hasExplicitImage = Boolean(reply.imageBuffer || reply.imageUrl);
   if (!(reply.hideText && (imageSent || !hasExplicitImage))) {
     // Commands without their own image send their matched anime artwork + caption in ONE native WhatsApp message
-    // (disable with COMMAND_IMAGES=off or LINK_THUMBNAILS=off). No externalAdReply is used so WhatsApp never drops replies.
+    // Compact previews are restricted to the economy allowlist; native images remain the fallback.
     const thumbsEnabled =
-      process.env.COMMAND_IMAGES?.trim().toLowerCase() === 'on' &&
-      process.env.LINK_THUMBNAILS?.trim().toLowerCase() !== 'off';
+      process.env.COMMAND_IMAGES?.trim().toLowerCase() !== 'off';
     const canAttachCommandImage =
       thumbsEnabled &&
       !imageSent &&
@@ -629,19 +595,19 @@ export async function sendBotReply(
       reply.thumbnail?.category !== 'Games' &&
       reply.status !== 'blocked' &&
       reply.status !== 'error' &&
-      !(mentions && mentions.length > 0) &&
       finalText.length <= 1024;
 
     const cmdImageBuf = canAttachCommandImage ? getCommandImageBuffer(reply.thumbnail?.thumbKey) : null;
     if (cmdImageBuf) {
       try {
-        const imgMsg = await sock.sendMessage(
-          remoteJid,
-          {
+        const preview = compactPreviewContent(reply, finalText, getThumbBufferByKey(reply.thumbnail?.thumbKey), mentions);
+        const imgMsg = await sendCompactOrImage(preview,
+          content => sock.sendMessage(remoteJid, content, { quoted }),
+          () => sock.sendMessage(remoteJid, {
             image: cmdImageBuf,
             caption: finalText,
-          },
-          { quoted }
+            ...(mentions.length ? {mentions} : {}),
+          }, { quoted })
         );
         trackSentId(imgMsg?.key?.id);
         imageSent = true;
