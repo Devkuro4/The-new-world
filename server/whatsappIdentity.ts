@@ -67,7 +67,7 @@ export function normalizeMentions(text: string, mentions: string[] = []): {text:
     } else {
       // Keep the real mention metadata even if the client cannot render a short label.
       targets.add(jid);
-      labels.set(number, `@member-${number.slice(-4)}`);
+      labels.set(number, `@${number}`);
     }
   }
   return { text: text.replace(/@(\d+)(?!\d)/g, (match, number: string) => labels.get(number) || match), mentions: [...targets] };

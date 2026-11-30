@@ -1,3 +1,4 @@
+import { JpegCache } from './jpegCache.ts';
 import {canUpload,reserveUpload,countTraffic,bandwidthMode,bandwidthGuardEnabled} from './bandwidth.ts';
 import {getMediaRef,saveMediaRef,forgetMediaRef} from './mediaReferences.ts';
 import {createCanvas,loadImage} from '@napi-rs/canvas';
@@ -31,7 +32,7 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import { botState, handleIncomingMessage, aiReplyThreads, tickCardBattle, tickGroupGames, findCommand, takeAfkReturn, markMafiaReopen, clearMafiaReopen, gameClock, deferGameClock, finishMafiaRoleSetup, cancelPartyRoleSetup, persistState, groupSettingsFor, recordGroupMessage, recordGroupJoin } from './botEngine.ts';
-import { compactPreviewContent, sendCompactOrImage } from './compactPreview.ts';
+import { compactPreviewContent, compactPreviewProtocol, sendCompactOrImage } from './compactPreview.ts';
 import { getThumbBufferByKey, getCommandImageBuffer, resolveLocalAsset } from './assets.ts';
 import type { BotReplyPayload, CommandRole } from '../src/shared/botSchema.ts';
 
@@ -410,6 +411,22 @@ async function refreshGroupsList(sock: WASocket): Promise<BaileysGroupSummary[]>
 }
 
 function refAccount(sock:WASocket){return sock.user?.id||'';}
+// Disable automatic preview attempts briefly after a rejected relay; owner tests bypass this.
+let previewRetryAfter = 0;
+async function relayCompactPreview(sock: WASocket, jid: string, quoted: WAMessage | undefined, content: NonNullable<ReturnType<typeof compactPreviewContent>>) {
+  const account = refAccount(sock);
+  if (!account) throw new Error('WhatsApp account not ready');
+  const generated = generateWAMessageFromContent(jid, proto.Message.fromObject(compactPreviewProtocol(content)), {userJid:account, quoted});
+  if (!generated.message || !generated.key.id) throw new Error('Invalid preview message');
+  // Preserve mentions and the preview even if the quote builder rewrites contextInfo.
+  const ext = generated.message.extendedTextMessage;
+  if (!ext) throw new Error('Missing extended text message');
+  ext.contextInfo = proto.ContextInfo.fromObject({...ext.contextInfo, ...content.contextInfo});
+  await sock.relayMessage(jid, generated.message, {messageId: generated.key.id});
+  countTraffic('other', Buffer.byteLength(JSON.stringify(generated.message)) + 2048);
+  previewRetryAfter = 0;
+  return generated;
+}
 async function relayReference(sock:WASocket,jid:string,key:string,kind:'audio'|'video',quoted?:WAMessage,caption?:string,mentions?:string[]){
   const account=refAccount(sock);if(!account||typeof sock.relayMessage!=='function')return false;
   const media=await getMediaRef(account,key);if(!media)return false;
@@ -421,8 +438,12 @@ async function relayReference(sock:WASocket,jid:string,key:string,kind:'audio'|'
     countTraffic('other',Buffer.byteLength(JSON.stringify(generated.message))+2048);trackSentId(generated.key.id);return true;
   }catch{forgetMediaRef(account,key);return false;}
 }
+const jpegCache = new JpegCache();
 async function compressImage(bytes:Buffer){
-  try{const image=await loadImage(bytes);const reduced=bandwidthGuardEnabled()&&bandwidthMode()!=='Normal';const max=reduced?700:1000;const scale=Math.min(1,max/Math.max(image.width,image.height));const c=createCanvas(Math.max(1,Math.round(image.width*scale)),Math.max(1,Math.round(image.height*scale)));const ctx=c.getContext('2d');ctx.fillStyle='#111111';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(image,0,0,c.width,c.height);const out=c.toBuffer('image/jpeg',reduced?65:82);return out.length<bytes.length||scale<1?out:bytes;}catch{return bytes;}
+  const reduced=bandwidthGuardEnabled()&&bandwidthMode()!=='Normal';
+  return jpegCache.get(bytes,reduced?'700:65':'1000:82',async()=>{
+    try{const image=await loadImage(bytes);const max=reduced?700:1000;const scale=Math.min(1,max/Math.max(image.width,image.height));const c=createCanvas(Math.max(1,Math.round(image.width*scale)),Math.max(1,Math.round(image.height*scale)));const ctx=c.getContext('2d');ctx.fillStyle='#111111';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(image,0,0,c.width,c.height);const out=c.toBuffer('image/jpeg',reduced?65:82);return out.length<bytes.length||scale<1?out:bytes;}catch{return bytes;}
+  });
 }
 function installBandwidthGuard(sock:WASocket){
   const original=sock.sendMessage.bind(sock);
@@ -589,7 +610,7 @@ export async function sendBotReply(
     const thumbsEnabled =
       process.env.COMMAND_IMAGES?.trim().toLowerCase() !== 'off';
     const canAttachCommandImage =
-      thumbsEnabled &&
+      (thumbsEnabled || reply.handler === 'Preview Test') &&
       !imageSent &&
       !hasExplicitImage &&
       Boolean(reply.thumbnail) &&
@@ -601,17 +622,21 @@ export async function sendBotReply(
     const cmdImageBuf = canAttachCommandImage ? getCommandImageBuffer(reply.thumbnail?.thumbKey) : null;
     if (cmdImageBuf) {
       try {
-        const preview = compactPreviewContent(reply, finalText, getThumbBufferByKey(reply.thumbnail?.thumbKey), mentions);
+        const testing = reply.handler === 'Preview Test';
+        const preview = (testing || Date.now() >= previewRetryAfter) ? compactPreviewContent(reply, finalText, getThumbBufferByKey(reply.thumbnail?.thumbKey), mentions) : undefined;
+        if (testing && !preview) console.warn('[Preview] Test skipped: missing valid public URL or cached JPEG');
         const imgMsg = await sendCompactOrImage(preview,
-          content => sock.sendMessage(remoteJid, content, { quoted }),
+          content => relayCompactPreview(sock, remoteJid, quoted, content),
           () => sock.sendMessage(remoteJid, {
             image: cmdImageBuf,
-            caption: finalText,
+            caption: testing ? `${finalText}\nNative image fallback (preview not sent).` : finalText,
             ...(mentions.length ? {mentions} : {}),
-          }, { quoted })
+          }, { quoted }),
+          error => { previewRetryAfter = Date.now() + 300_000; console.warn('[Preview] Relay rejected; using native image:', error instanceof Error ? error.message : error); }
         );
         trackSentId(imgMsg?.key?.id);
-        imageSent = true;
+        imageSent = Boolean(imgMsg);
+        if (imgMsg?.key?.id) onTextSent?.(imgMsg.key.id);
       } catch (err) {
         console.warn('[Baileys] command image send failed, falling back to text:', err instanceof Error ? err.message : err);
       }
@@ -620,7 +645,7 @@ export async function sendBotReply(
     if (!imageSent || hasExplicitImage) {
       // Long menus are sent in consecutive readable chunks rather than silently cut off.
       const chunks: string[] = [];
-      let remainder=finalText;
+      let remainder=reply.handler === 'Preview Test' ? `${finalText}\nText fallback (preview not sent).` : finalText;
       while(reply.handler==='Menu' && remainder.length>3900){
         const boundary=remainder.lastIndexOf('\n',3900);
         const cut=boundary>0?boundary:3900;

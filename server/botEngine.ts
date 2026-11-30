@@ -1,3 +1,4 @@
+import { profileIdentity } from './profileMentions.ts';
 import {bandwidthReport,reserveApifyRun} from './bandwidth.ts';
 import { getApifyAudio, youtubeId, canonicalYoutube, apifyConfigured, musicStats, setApifyBudgetGuard } from './apifyAudio.ts';
 import { cosmeticCommand } from './cosmetics.ts';
@@ -740,11 +741,20 @@ function formatMemberSince(joinedAt?: string): string {
   return new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' }).format(valid);
 }
 
-function buildProfileTextUi(player: PlayerProfile): string {
+function profileTags(player: PlayerProfile, ctx?: IncomingParams) {
+  const resolve = (id: string) => profileIdentity(botState.community,id,botState.config.ownerNumber||'',ctx?.groupId,ctx?.groupMembers,
+    id === ctx?.senderId ? ctx.reactionSenderJid : ctx?.targetAccountIds?.includes(id) ? ctx.reactionTargetJid : undefined);
+  const own = resolve(player.id);
+  const partnerId = botState.community.profiles[player.id]?.partner;
+  const partner = partnerId ? resolve(partnerId) : undefined;
+  return { own, partner, mentions: [...new Set([own.jid,partner?.jid].filter((v):v is string=>Boolean(v)))] };
+}
+function buildProfileTextUi(player: PlayerProfile, ctx?: IncomingParams): string {
   const x=extra(botState.community,player.id);
   const guild=Object.values(botState.community.groups).flatMap(g=>Object.values(g.guilds)).find(g=>Object.hasOwn(g.members,player.id))?.name||player.guild||'None';
-  const partner=x.partner?communityTag(x.partner).text:'None';
-  return `*「 👤 PLAYER PROFILE 」*\n${communityTag(player.id).jid?communityTag(player.id).text:player.name}\n─────────────\n💰 Wallet: ${player.wallet.toLocaleString()}\n🏦 Bank: ${player.bank.toLocaleString()}\n💍 Partner: ${partner}\n⚔️ Guild: ${guild}\n💼 Job: ${x.job||'Courier'}\n🏆 Games won: ${x.wins||0}\n─────────────\n${botState.config.prefix}achievements · ${botState.config.prefix}titles`;
+  const tags=profileTags(player,ctx);
+  const partner=tags.partner?.text||'None';
+  return `*「 👤 PLAYER PROFILE 」*\n${tags.own.jid?tags.own.text:player.name}\n─────────────\n💰 Wallet: ${player.wallet.toLocaleString()}\n🏦 Bank: ${player.bank.toLocaleString()}\n💍 Partner: ${partner}\n⚔️ Guild: ${guild}\n💼 Job: ${x.job||'Courier'}\n🏆 Games won: ${x.wins||0}\n─────────────\n${botState.config.prefix}achievements · ${botState.config.prefix}titles`;
 }
 
 async function resolveCommandMediaBytes(
@@ -2982,9 +2992,10 @@ async function executeBuiltInCommand(
     if (sub === 'clear' || sub === 'reset' || sub === 'remove') {
       deletePlayerAvatar(player);
       const cardBuf = await renderProfileCardBuffer(player).catch(() => null);
-      const caption = buildProfileTextUi(player);
+      const caption = buildProfileTextUi(player, aiContext);
       return {
         text: caption,
+        mentions: profileTags(player, aiContext).mentions,
         imageUrl: cardBuf ? `/api/profile-card/${encodeURIComponent(player.id)}?v=${Date.now()}` : undefined,
         imageBuffer: cardBuf ?? undefined,
         imageCaption: caption,
@@ -3020,9 +3031,10 @@ async function executeBuiltInCommand(
     }
 
     const cardBuf = await renderProfileCardBuffer(player).catch(() => null);
-    const caption = buildProfileTextUi(player);
+    const caption = buildProfileTextUi(player, aiContext);
     return {
       text: caption,
+        mentions: profileTags(player, aiContext).mentions,
       imageUrl: cardBuf ? `/api/profile-card/${encodeURIComponent(player.id)}?v=${Date.now()}` : undefined,
       imageBuffer: cardBuf ?? undefined,
       imageCaption: caption,
@@ -3036,9 +3048,10 @@ async function executeBuiltInCommand(
     if (sub === 'clear' || sub === 'reset' || sub === 'remove') {
       deletePlayerCover(player);
       const cardBuf = await renderProfileCardBuffer(player).catch(() => null);
-      const caption = buildProfileTextUi(player);
+      const caption = buildProfileTextUi(player, aiContext);
       return {
         text: caption,
+        mentions: profileTags(player, aiContext).mentions,
         imageUrl: cardBuf ? `/api/profile-card/${encodeURIComponent(player.id)}?v=${Date.now()}` : undefined,
         imageBuffer: cardBuf ?? undefined,
         imageCaption: caption,
@@ -3074,9 +3087,10 @@ async function executeBuiltInCommand(
     }
 
     const cardBuf = await renderProfileCardBuffer(player).catch(() => null);
-    const caption = buildProfileTextUi(player);
+    const caption = buildProfileTextUi(player, aiContext);
     return {
       text: caption,
+        mentions: profileTags(player, aiContext).mentions,
       imageUrl: cardBuf ? `/api/profile-card/${encodeURIComponent(player.id)}?v=${Date.now()}` : undefined,
       imageBuffer: cardBuf ?? undefined,
       imageCaption: caption,
@@ -3124,9 +3138,10 @@ async function executeBuiltInCommand(
       }
       player.bio = argStr.trim().replace(/\s+/g, ' ').slice(0, 120);
       const cardBuf = await renderProfileCardBuffer(player).catch(() => null);
-      const caption = buildProfileTextUi(player);
+      const caption = buildProfileTextUi(player, aiContext);
       return {
         text: caption,
+        mentions: profileTags(player, aiContext).mentions,
         imageUrl: cardBuf ? `/api/profile-card/${encodeURIComponent(player.id)}?v=${Date.now()}` : undefined,
         imageBuffer: cardBuf ?? undefined,
         imageCaption: caption,
@@ -3153,9 +3168,10 @@ async function executeBuiltInCommand(
       player.name = displayName;
       player.customName = true;
       const cardBuf = await renderProfileCardBuffer(player).catch(() => null);
-      const caption = buildProfileTextUi(player);
+      const caption = buildProfileTextUi(player, aiContext);
       return {
         text: caption,
+        mentions: profileTags(player, aiContext).mentions,
         imageUrl: cardBuf ? `/api/profile-card/${encodeURIComponent(player.id)}?v=${Date.now()}` : undefined,
         imageBuffer: cardBuf ?? undefined,
         imageCaption: caption,
@@ -3183,11 +3199,11 @@ async function executeBuiltInCommand(
     if (!target) {
       return { text: `Profile not found. Mention one person, reply to their message, or use ${p}p for your own profile.`, handler: 'Profile', status: 'error' };
     }
-    const profileText = buildProfileTextUi(target);
+    const profileText = buildProfileTextUi(target, aiContext);
     const cardBuf = await renderProfileCardBuffer(target).catch(() => null);
     return {
       text: cardBuf ? profileText : `${profileText}\n\n⭐ Level: ${target.level} · ${getPlayerRank(target.level)}`,
-      mentions: [communityTag(target.id, target.id===player.id?aiContext?.reactionSenderJid:aiContext?.reactionTargetJid).jid, communityTag(extra(botState.community,target.id).partner||'').jid].filter((v):v is string=>Boolean(v)),
+      mentions: profileTags(target, aiContext).mentions,
       imageUrl: cardBuf ? `/api/profile-card/${encodeURIComponent(target.id)}?v=${Date.now()}` : undefined,
       imageBuffer: cardBuf ?? undefined,
       imageCaption: profileText,
@@ -4450,6 +4466,10 @@ async function executeBuiltInCommand(
     };
   }
 
+  if (cmd === 'testpreview') {
+    if (aiContext?.senderRole !== 'owner') return {text:'Bot owner only.',handler:'Admin',status:'blocked'};
+    return {text:'🧪 PREVIEW TEST\nIf a compact thumbnail appears above this text, the preview works on your client.',handler:'Preview Test',thumbnail:{...buildCommandThumbnail(findCommand('testpreview')!,p),thumbKey:'pieck'}};
+  }
   if (cmd === 'bandwidth' || cmd === 'playstats') {
     if (roleLevel(aiContext?.senderRole || player.role)<2) return {text:'Moderators and owner only.',handler:'Admin',status:'blocked'};
     return {text:cmd==='bandwidth'?`📊 BANDWIDTH USAGE\n\n${bandwidthReport()}`:`🎵 MUSIC PROVIDERS\n\n${musicStats()}\n\n${bandwidthReport()}`,handler:'Admin'};
@@ -4808,9 +4828,10 @@ async function executeBuiltInCommand(
     target.xpVersion = 2;
     target.level = levelForXp(target.xp);
     const cardBuf = await renderProfileCardBuffer(target).catch(() => null);
-    const caption = buildProfileTextUi(target);
+    const caption = buildProfileTextUi(target, aiContext);
     return {
       text: caption,
+      mentions: profileTags(target, aiContext).mentions,
       imageUrl: cardBuf ? `/api/profile-card/${encodeURIComponent(target.id)}?v=${Date.now()}` : undefined,
       imageBuffer: cardBuf ?? undefined,
       imageCaption: caption,
