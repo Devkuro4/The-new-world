@@ -6,7 +6,7 @@ RENDER: append the following to the END of the existing Build Command (keep the 
 If Python or venv is unavailable, use a runtime with Python available or enable the optional Groq TTS fallback. FFmpeg must have libopus support. The existing Render build installs ffmpeg if missing. No ElevenLabs account needed.
 
 Optional environment variables:
-PIECK_EDGE_VOICE=en-US-JennyNeural (default)
+PIECK_EDGE_VOICE=en-US-AvaNeural (default)
 PIECK_EDGE_TTS_PATH=path to edge-tts executable (default auto detects .voice-venv/bin/edge-tts)
 PIECK_GROQ_TTS_FALLBACK=on (optional; off by default to avoid unexpected paid usage; requires GROQ_API_KEY and account access to Orpheus)
 PIECK_VOICE=off (global disable; otherwise enabled)
@@ -22,3 +22,5 @@ WhatsApp group commands:
 Edge is an unofficial online service with no guaranteed free access or uptime. Groq usage is subject to your account limits and billing. Voice generation text goes to the selected speech provider; avoid sensitive content. Cached clips are in RAM only. Output is OGG/Opus push-to-talk, max 10 seconds and 40 KiB, with 100 speakable characters, a 30-second per-user cooldown (bot owner exempt; shared limits still apply), four voice requests per group per minute, 60 voice requests per process per rolling hour, and a maximum of two concurrent synthesis jobs. Existing bandwidth guard applies. Cooldowns, exhausted voice budgets, disabled speech and failed voice generation fall back to text; court verdict always sends text first. Standard website simulator has no voice playback.
 
 Validation: see test output; limits are in memory and reset on restart. Actual Edge/Groq network calls, full typecheck, Render deployment and live WhatsApp voice delivery not tested here.
+
+Optional PIECK_EDGE_RATE=-4% and PIECK_EDGE_PITCH=-2Hz. Existing explicit voice environment setting overrides the default.

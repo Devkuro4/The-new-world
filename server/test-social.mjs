@@ -4,7 +4,14 @@ const s={},A={id:'a',name:'A',jid:'1@s.whatsapp.net'},B={id:'b',name:'B',jid:'2@
 const run=(cmd,arg='',person=A,extra={},now=10)=>socialCommand(s,cmd,arg,{group:'g',person,target:B,role:'everyone',prefix:'.',...extra},now);
 assert.match(run('court','@2 sticker theft').text,/GC COURT/);
 assert.match(run('socialaccept','',C).text,/not yours/);
-run('socialaccept','',B);assert.match(run('socialsay','defence',B).text,/Not your turn/);run('socialsay','evidence');run('socialsay','defence',B);assert.match(run('socialvote','1').text,/cannot vote/);run('socialvote','1',C);assert.match(tickSocial(s,70000,'.')[0].reply.text,/Guilty \(fictional\): 1/);
+run('socialaccept','',B);assert.match(run('socialsay','defence',B).text,/Not your turn/);
+run('witness','@3',A,{target:C});run('accept','',C);run('testify','I saw the sticker being shared',C);
+run('socialsay','evidence');run('socialsay','defence',B);
+tickSocial(s,120011,'.');assert.match(run('socialvote','1',A,{},120012).text,/cannot vote/);
+assert.match(run('socialvote','1',C,{},120012).text,/Vote recorded/);
+const verdict=tickSocial(s,190012,'.')[0].reply.courtCase;
+assert.equal(verdict.guilty,1);assert.equal(verdict.statements.length,2);assert.equal(verdict.witnesses.length,1);
+run('court','sticker theft');run('accept','',B);run('say','evidence');run('say','defence',B);tickSocial(s,120011,'.');assert.equal(tickSocial(s,190012,'.')[0].reply.courtCase.guilty,0);
 run('quote','',A,{quotedAuthor:B,quotedText:'a funny message'});assert.match(run('quotes').text,/No approved/);assert.match(run('quoteapprove','1',C).text,/Only the author/);run('quoteapprove','1',B);assert.match(run('quotes').text,/a funny message/);run('quotedelete','1',B);assert.match(run('quotes').text,/No approved/);
 run('gcawards','Meme legend');assert.match(run('nominate').text,/opted-in/);run('socialopt','on',B);run('nominate');tickSocial(s,130000,'.');run('socialvote','1',C,{},130001);tickSocial(s,200000,'.');assert.equal(s.g.wins.b,1);
 assert.match(run('socialsettings','60').text,/Staff only/);run('socialsettings','60',A,{role:'admin'});assert.equal(s.g.autoMinutes,60);
@@ -31,3 +38,9 @@ tickSocial(numericState,70000,'.');
 socialCommand(numericState,'animequiz','',context,70001);
 assert.equal(socialNumberCommand(numericState,'n','1','.',70002),'.guess 1');
 console.log('PASS: bare numbers, scope, expiry, vote changes and quiz routing');
+
+const aliasState={};const c=(person,target)=>({group:'alias',person,target,role:'everyone',prefix:'.'});
+socialCommand(aliasState,'court','sticker theft',c(A,B),10);socialCommand(aliasState,'accept','',c(B),11);socialCommand(aliasState,'say','evidence',c(A),12);socialCommand(aliasState,'say','defence',c(B),13);tickSocial(aliasState,120014,'.');
+assert.match(socialCommand(aliasState,'vote','1',c({id:'a-lid',name:'A',aliases:['a']}),120015).text,/cannot vote/);
+assert.match(socialCommand(aliasState,'vote','2',c(C),120016).text,/Vote recorded/);
+console.log('PASS: alternate identity restriction and unrelated voter eligibility');

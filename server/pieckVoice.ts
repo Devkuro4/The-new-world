@@ -31,8 +31,10 @@ export function reserveVoice(user: string, now = Date.now(), group = user, isOwn
 }
 export async function synthesizeVoice(input: string): Promise<Buffer> {
   const text=speechText(input); if (!text) throw Error('No speakable text');
-  const voice=process.env.PIECK_EDGE_VOICE || 'en-US-JennyNeural';
-  const key=createHash('sha256').update(voice+'\0'+text).digest('hex');
+  const voice=process.env.PIECK_EDGE_VOICE || 'en-US-AvaNeural';
+  const rate=process.env.PIECK_EDGE_RATE || '-4%';
+  const pitch=process.env.PIECK_EDGE_PITCH || '-2Hz';
+  const key=createHash('sha256').update(voice+'\0'+rate+'\0'+pitch+'\0'+text).digest('hex');
   const saved=cache.get(key); if(saved) return saved;
   if (!voiceEnabled() || busy>=2) throw Error('Voice temporarily unavailable');
   busy++;
@@ -42,7 +44,7 @@ export async function synthesizeVoice(input: string): Promise<Buffer> {
     let source=join(dir,'speech.mp3'); const output=join(dir,'voice.ogg');
     try {
       const cli=process.env.PIECK_EDGE_TTS_PATH || (existsSync('./.voice-venv/bin/edge-tts')?'./.voice-venv/bin/edge-tts':'edge-tts');
-      await exec(cli,['--voice',voice,'--text='+text,'--write-media',source],{timeout:20000,maxBuffer:256*1024});
+      await exec(cli,['--voice',voice,'--rate='+rate,'--pitch='+pitch,'--text='+text,'--write-media',source],{timeout:20000,maxBuffer:256*1024});
     } catch {
       const token=process.env.GROQ_API_KEY?.trim();
       if (!token || process.env.PIECK_GROQ_TTS_FALLBACK!=='on') throw Error('Edge TTS unavailable');
@@ -52,7 +54,7 @@ export async function synthesizeVoice(input: string): Promise<Buffer> {
       source=join(dir,'speech.wav'); await writeFile(source,bytes);
     }
     const ffmpeg=process.env.FFMPEG_PATH || (existsSync('./bin/ffmpeg')?'./bin/ffmpeg':'ffmpeg');
-    await exec(ffmpeg,['-nostdin','-y','-i',source,'-t',String(VOICE_MAX_SECONDS),'-vn','-ac','1','-ar','48000','-c:a','libopus','-b:a','24k','-application','voip',output],{timeout:10000,maxBuffer:256*1024});
+    await exec(ffmpeg,['-nostdin','-y','-i',source,'-t',String(VOICE_MAX_SECONDS),'-vn','-ac','1','-ar','48000','-c:a','libopus','-b:a','28k','-application','audio',output],{timeout:10000,maxBuffer:256*1024});
     const data=await readFile(output); if(data.length>40*1024||data.subarray(0,4).toString()!=='OggS')throw Error('Invalid voice note');
     cache.set(key,data); while(cache.size>32)cache.delete(cache.keys().next().value!); return data;
   } finally { busy--; if(dir)await rm(dir,{recursive:true,force:true}).catch(()=>{}); }

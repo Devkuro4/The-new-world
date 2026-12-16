@@ -170,6 +170,7 @@ export interface CommandThumbnail {
 
 export interface BotReplyPayload {
   socialVerdict?: 'guilty' | 'not-guilty';
+  courtCase?: {charge:string;statements:{side:string;text:string}[];witnesses:{side:string;text:string}[];guilty:number;notGuilty:number};
   text: string;
   imageUrl?: string;
   reactionTag?: string;
@@ -307,6 +308,8 @@ export const DEFAULT_COMMANDS: BotCommandDef[] = [
   {name:'personality',category:'Fun',description:'Social entertainment: personality',usage:'.personality',role:'everyone',enabled:true},
   {name:'weeklyawards',category:'Fun',description:'Social entertainment: weeklyawards',usage:'.weeklyawards',role:'everyone',enabled:true},
   {name:'socialmenu',category:'Fun',description:'Social entertainment menu',usage:'.socialmenu',role:'everyone',enabled:true},
+  {name:'witness',category:'Fun',description:'Summon a court witness',usage:'.witness @member',role:'everyone',enabled:true},
+  {name:'testify',category:'Fun',description:'Submit witness testimony',usage:'.testify <statement>',role:'everyone',enabled:true},
   {name:'court',category:'Fun',description:'Opt-in fictional court',usage:'.court',role:'everyone',enabled:true},
   {name:'roastbattle',category:'Fun',description:'Opt-in friendly roast contest',usage:'.roastbattle',role:'everyone',enabled:true},
   {name:'quote',category:'Fun',description:'Save your own or request consent for a quoted message',usage:'.quote',role:'everyone',enabled:true},

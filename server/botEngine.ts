@@ -1724,9 +1724,9 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
     botState.stats.totalCommands += 1;
     if (!cmdDef.isCustom && isSocialCommand(cmdDef.name)) {
       if (params.chatMode !== 'group') return {text:'Group only.',handler:'Social',status:'blocked'};
-      const person = {id:player.id,name:player.name,jid:params.reactionSenderJid};
+      const person = {id:player.id,name:player.name,jid:params.reactionSenderJid,aliases:params.senderAccountIds};
       const targetId = params.targetAccountIds?.find(id=>Object.hasOwn(botState.players,id)) ?? params.targetAccountIds?.[0];
-      const target = targetId ? {id:targetId,name:botState.players[targetId]?.name||'Member',jid:params.reactionTargetJid} : undefined;
+      const target = targetId ? {id:targetId,name:botState.players[targetId]?.name||'Member',jid:params.reactionTargetJid,aliases:params.targetAccountIds} : undefined;
       const quotedAuthor = params.quotedSenderId && target && !params.hasTargetMention ? {...target,jid:params.quotedSenderId} : undefined;
       const result = socialCommand(botState.social ??= {},cmdDef.name,argStr,{group:params.groupId||'simulator',person,target,quotedAuthor,quotedText:params.quotedText,role:params.senderRole,prefix,mediaBuffer:params.mediaBuffer&&params.mediaBuffer.length<=1024*1024?params.mediaBuffer:undefined});
       recordLog(params,input,result,Date.now()-started);persistState();return result;
