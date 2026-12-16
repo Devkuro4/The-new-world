@@ -1,0 +1,5 @@
+Open Group Moderation & AI Persona in the owner dashboard, then AI Configuration.
+Requires ADMIN_PASSWORD on Render. Configure GROQ_API_KEY and GEMINI_API_KEY on Render; never enter keys in the browser.
+Default Gemini model: gemini-3.5-flash-lite for every tier. Model options are curated, not fetched from your account. Mistral requires explicit opt-in and turning off free-only mode. No Cerebras/OpenRouter.
+Daily request/token budgets are conservative local caps, not official quotas, and reset at UTC midnight. Token use is estimated until actual usage is returned. Keep provider projects on free plans; the app cannot verify billing status. Changes apply to future requests and use existing state persistence.
+Mocked router tests passed; live APIs, frontend build and deployment are not verified.
