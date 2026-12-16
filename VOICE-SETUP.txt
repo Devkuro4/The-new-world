@@ -1,0 +1,24 @@
+PIECK VOICE + SOCIAL UPDATE (cumulative changed files)
+Extract into existing repository. Previous command recovery files (operationDeadline.ts, aiThreads.ts) must be present.
+
+RENDER: append the following to the END of the existing Build Command (keep the existing build and ffmpeg installation):
+ && python3 -m venv .voice-venv && .voice-venv/bin/pip install edge-tts
+If Python or venv is unavailable, use a runtime with Python available or enable the optional Groq TTS fallback. FFmpeg must have libopus support. The existing Render build installs ffmpeg if missing. No ElevenLabs account needed.
+
+Optional environment variables:
+PIECK_EDGE_VOICE=en-US-JennyNeural (default)
+PIECK_EDGE_TTS_PATH=path to edge-tts executable (default auto detects .voice-venv/bin/edge-tts)
+PIECK_GROQ_TTS_FALLBACK=on (optional; off by default to avoid unexpected paid usage; requires GROQ_API_KEY and account access to Orpheus)
+PIECK_VOICE=off (global disable; otherwise enabled)
+FFMPEG_PATH=path to ffmpeg (optional)
+
+WhatsApp group commands:
+.voices — help
+.vn Hello everyone — speak text
+.askvn Why is the sky blue? — Groq answer spoken aloud
+.voicechat yes — reply to YOUR OWN ordinary voice note, up to 15 seconds and 1 MB; explicitly sends audio to Groq for transcription and answers with voice. Requires GROQ_API_KEY. No automatic listening or other members' recordings.
+.voicemode on/off — group staff enable/disable spoken court verdicts (off by default). Written verdict stays. No automatic narration for other games in this version.
+
+Edge is an unofficial online service with no guaranteed free access or uptime. Groq usage is subject to your account limits and billing. Voice generation text goes to the selected speech provider; avoid sensitive content. Cached clips are in RAM only. Output is OGG/Opus push-to-talk, max 10 seconds and 40 KiB, with 100 speakable characters, a 30-second per-user cooldown (bot owner exempt; shared limits still apply), four voice requests per group per minute, 60 voice requests per process per rolling hour, and a maximum of two concurrent synthesis jobs. Existing bandwidth guard applies. Cooldowns, exhausted voice budgets, disabled speech and failed voice generation fall back to text; court verdict always sends text first. Standard website simulator has no voice playback.
+
+Validation: see test output; limits are in memory and reset on restart. Actual Edge/Groq network calls, full typecheck, Render deployment and live WhatsApp voice delivery not tested here.

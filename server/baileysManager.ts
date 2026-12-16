@@ -1,4 +1,5 @@
-import { socialCommand, submitConfession } from './socialGames.ts';
+import { synthesizeVoice, reserveVoice, voiceEnabled, speechText, transcribeVoice } from './pieckVoice.ts';
+import { socialCommand, submitConfession, socialNumberCommand, isSocialCommand } from './socialGames.ts';
 import { askGroqText, hasGroqKey } from './groqClient.ts';
 import { JpegCache } from './jpegCache.ts';
 import {canUpload,reserveUpload,countTraffic,bandwidthMode,bandwidthGuardEnabled} from './bandwidth.ts';
@@ -128,6 +129,14 @@ const sentMessageIds = new Set<string>();
 const observedMessageIds = new Set<string>();
 const groupMetadataCache = new Map<string, { meta: GroupMetadata; fetchedAt: number }>();
 const recentMessages = new Map<string, number[]>();
+const socialRecent = new Map<string, number[]>();
+function socialSpam(key: string, now = Date.now()): boolean {
+  const times = (socialRecent.get(key) || []).filter(t => now-t < 10000);
+  if (times.length >= 8) return true;
+  times.push(now); socialRecent.set(key,times);
+  if(socialRecent.size>2000) for(const [id,values] of socialRecent) if(!values.some(t=>now-t<10000))socialRecent.delete(id);
+  return false;
+}
 const groupMetaPending = new Map<string, Promise<GroupMetadata | null>>();
 const gameNoticeQueues = new Map<string, Promise<void>>();
 function cacheMetadata(group: string, meta: GroupMetadata): void {
@@ -530,6 +539,14 @@ async function applyGameGroupMode(sock: WASocket, group: string, mode: 'announce
     return false;
   }
 }
+async function sendPieckVoice(sock: WASocket, jid: string, text: string, quoted?: WAMessage) {
+  if (!voiceEnabled() || !canUpload('audio')) throw Error('Voice disabled or media budget reached');
+  const audio = await synthesizeVoice(text);
+  if (activeSock !== sock) throw Error('Socket changed');
+  const sent = await sock.sendMessage(jid, { audio, mimetype: 'audio/ogg; codecs=opus', ptt: true }, { quoted });
+  trackSentId(sent?.key?.id);
+}
+
 export async function sendBotReply(
   sock: WASocket,
   remoteJid: string,
@@ -538,6 +555,7 @@ export async function sendBotReply(
   mentions?: string[],
   onTextSent?: (id: string) => void
 ): Promise<void> {
+  const narrateVerdict = Boolean(reply.socialVerdict && botState.social?.[remoteJid]?.voiceMode);
   if(reply.socialVerdict){
     const fallback=reply.socialVerdict==='guilty'?'The court recommends one imaginary trophy for dramatic flair.':'The court awards an imaginary certificate of innocence.';
     // Only the fictional outcome, not names or testimony, goes to the model.
@@ -749,6 +767,10 @@ export async function sendBotReply(
     } catch {
       // The details card was already sent; a failed audio preview should not break the reply.
     }
+  }
+
+  if (narrateVerdict && voiceEnabled() && reserveVoice('verdict:'+remoteJid, Date.now(), remoteJid)) {
+    void sendPieckVoice(sock, remoteJid, reply.text, quoted).catch(() => console.warn('[Voice] Court narration unavailable; text already delivered'));
   }
 
   // Deliver roles concurrently, then announce Night in its own message.
@@ -1093,7 +1115,9 @@ async function startSocket(): Promise<WASocket> {
         const remoteJid = msg.key.remoteJid || '';
         if (!remoteJid || remoteJid === 'status@broadcast' || remoteJid.endsWith('@newsletter')) return;
 
-        const rawText = extractMessageText(msg);
+        const originalText = extractMessageText(msg);
+        const numericReply = !msg.key.fromMe && remoteJid.endsWith('@g.us') ? socialNumberCommand(botState.social, remoteJid, originalText, prefix) : undefined;
+        const rawText = numericReply || originalText;
         // Some linked-device live messages arrive as append. Never replay history,
         // own messages, DMs, or passive XP from append events.
         if (upsert.type === 'append' && (status !== 'connected' || msg.key.fromMe || !remoteJid.endsWith('@g.us') || !rawText.startsWith(prefix) || !isFreshAppend(msg.messageTimestamp, Date.now(), socketOpenedAt))) {
@@ -1190,7 +1214,8 @@ async function startSocket(): Promise<WASocket> {
         const gameCommand = isCommand ? findCommand(text.slice(prefix.length).trim().split(/\s+/)[0])?.name : undefined;
         const isGameGuide = isCommand && text.slice(prefix.length).trim().split(/\s+/).slice(1).join(' ').toLowerCase() === 'info';
         const rapidGame = !isGameGuide && (gameCommand === 'hotpotato' || gameCommand === 'mafia' || isPartyKind(gameCommand));
-        if (isGroup && senderRole === 'everyone' && groupSettingsFor(remoteJid).antism && !rapidGame) {
+        if (isGroup && gameCommand && isSocialCommand(gameCommand) && socialSpam(`${remoteJid}:${senderId}`)) return;
+        if (isGroup && senderRole === 'everyone' && groupSettingsFor(remoteJid).antism && !rapidGame && !(gameCommand && isSocialCommand(gameCommand))) {
           const now = Date.now();
           const key = `${remoteJid}:${senderIds[0]}`;
           const times = (recentMessages.get(key) || []).filter((time) => now - time < 10_000);
@@ -1206,6 +1231,40 @@ async function startSocket(): Promise<WASocket> {
         }
 
         if (!respondNormally && !(moderationCheck && senderRole === 'everyone')) return;
+
+        const voiceToken = isCommand ? text.slice(prefix.length).trim().split(/\s+/)[0]?.toLowerCase() : '';
+        if (isGroup && ['vn','askvn','voicechat','voicemode','voices'].includes(voiceToken)) {
+          const arg = text.slice(prefix.length).trim().slice(voiceToken.length).trim();
+          const say = (value: string) => sendBotReply(sock, remoteJid, msg, {text:value,handler:'Voice'});
+          if (!findCommand(voiceToken)?.enabled || (!groupSettingsFor(remoteJid).isOpen && senderRole === 'everyone')) return;
+          if (voiceToken === 'voices') { await say('🎙️ *PIECK VOICE*\nEdge: '+(process.env.PIECK_EDGE_VOICE || 'en-US-JennyNeural')+'\n'+prefix+'vn <text> · '+prefix+'askvn <question>\nReply to your own VN with '+prefix+'voicechat yes to send it to Groq for transcription.\nStaff: '+prefix+'voicemode on/off (court narration)'); return; }
+          if (voiceToken === 'voicemode') {
+            if (!['admin','owner','moderator'].includes(senderRole)) { await say('Staff only.'); return; }
+            if (!['on','off'].includes(arg)) { await say('Use '+prefix+'voicemode on/off.'); return; }
+            socialCommand(botState.social ??= {},'voicemode',arg,{group:remoteJid,person:{id:senderId,name:senderName},role:senderRole,prefix});
+            persistState(); await say('🎙️ Court verdict narration: '+arg.toUpperCase()); return;
+          }
+          if (voiceToken !== 'voicechat' && (!arg || !speechText(arg))) { await say('Use '+prefix+voiceToken+' <text> (max 100 characters).'); return; }
+          // Reserve voice only after validating input and preparing the answer. Text remains available when speech is limited.
+          let spoken=voiceToken==='vn'?arg.slice(0,100):'';
+          try {
+            let question=arg.slice(0,500);
+            if (voiceToken==='voicechat') {
+              const ctx=extractContextInfo(msg); const audio=ctx?.quotedMessage?.audioMessage;
+              const quotedSender=userJid(ctx?.participant);
+              if(arg!=='yes'||!audio||!ctx?.stanzaId||!quotedSender||!senderJids.includes(quotedSender)||(ctx.remoteJid&&ctx.remoteJid!==remoteJid)||Number(audio.seconds||0)>15||Number(audio.fileLength||0)>1024*1024||audio.viewOnce) { await say('Reply to your own ordinary voice note (max 15s, 1 MB) with '+prefix+'voicechat yes. This sends your audio to Groq for transcription.'); return; }
+              const wrapped={key:{remoteJid,id:ctx.stanzaId,participant:ctx.participant,fromMe:!!msg.key.fromMe},message:{audioMessage:audio}} as WAMessage;
+              const bytes=await withDeadline(()=>downloadMediaMessage(wrapped,'buffer',{}, {logger,reuploadRequest:sock.updateMediaMessage}),12000,'Voice download');
+              if(!Buffer.isBuffer(bytes)||bytes.length>1024*1024)throw Error('Invalid recording');
+              countTraffic('other',bytes.length+1024);
+              question=await transcribeVoice(bytes);
+            }
+            if (voiceToken !== 'vn') spoken=await askGroqText(question,'You are Pieck, a friendly group assistant. Answer in plain text in at most 12 words. No harassment, threats or private information.');
+            if (!voiceEnabled() || !canUpload('audio') || !reserveVoice(senderId, Date.now(), remoteJid, senderRole === 'owner')) { await say(spoken); return; }
+            await sendPieckVoice(sock, remoteJid, spoken, msg);
+          } catch { await say('🎙️ Voice unavailable.\n\n'+(spoken.slice(0,500)||'I could not process that request. Try again shortly.')); }
+          return;
+        }
 
         // Instant feedback for slow media commands: react right away so people know it's working.
         if (isCommand) {

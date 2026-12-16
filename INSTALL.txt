@@ -1,0 +1,1 @@
+Extract into the root of The-new-world and overwrite matching files. Includes command recovery, WhatsApp receive recovery, social and voice updates. Read SOCIAL-UPDATE.txt and VOICE-SETUP.txt. Keep existing environment variables and data. Run regression tests before deployment; live WhatsApp and voice provider testing required.

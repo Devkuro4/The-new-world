@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {socialCommand,tickSocial} from './socialGames.ts';
+import {socialCommand,tickSocial,socialNumberCommand} from './socialGames.ts';
 const s={},A={id:'a',name:'A',jid:'1@s.whatsapp.net'},B={id:'b',name:'B',jid:'2@s.whatsapp.net'},C={id:'c',name:'C'};
 const run=(cmd,arg='',person=A,extra={},now=10)=>socialCommand(s,cmd,arg,{group:'g',person,target:B,role:'everyone',prefix:'.',...extra},now);
 assert.match(run('court','@2 sticker theft').text,/GC COURT/);
@@ -15,3 +15,19 @@ run('memebattle','Funny exam');run('memesubmit','First caption');const image=run
 run('animequiz');const ans=s.g.activity.turn+1;assert.match(run('socialguess',String(ans),C).text,/wins/);assert.equal(s.g.wins.c,1);
 run('weeklyawards','on',A,{role:'admin'});assert.equal(s.g.weekly,true);assert.match(tickSocial(s,604800011,'.')[0].reply.text,/Weekly awards/);
 console.log('PASS: private confession moderation, meme image payload, voting, quiz scoring and weekly awards');
+
+const numericState={};const context={group:'n',person:A,role:'everyone',prefix:'.'};
+assert.equal(socialNumberCommand(numericState,'n','1','.',10),undefined);
+const question=socialCommand(numericState,'wyr','',context,10);
+assert.match(question.text,/Reply with a number only/);
+assert.equal(socialNumberCommand(numericState,'n','2','.',11),'.vote 2');
+assert.equal(socialNumberCommand(numericState,'other','2','.',11),undefined);
+assert.equal(socialNumberCommand(numericState,'n','3','.',11),undefined);
+assert.equal(socialNumberCommand(numericState,'n','1','.',70000),undefined);
+assert.match(socialCommand(numericState,'vote','2',context,12).text,/Vote recorded/);
+assert.match(socialCommand(numericState,'vote','1',context,13).text,/Vote recorded/);
+assert.equal(numericState.n.activity.votes.a,0);
+tickSocial(numericState,70000,'.');
+socialCommand(numericState,'animequiz','',context,70001);
+assert.equal(socialNumberCommand(numericState,'n','1','.',70002),'.guess 1');
+console.log('PASS: bare numbers, scope, expiry, vote changes and quiz routing');

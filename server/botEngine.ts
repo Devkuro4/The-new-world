@@ -1,4 +1,4 @@
-import { socialCommand, isSocialCommand, tickSocial, type SocialState } from './socialGames.ts';
+import { socialCommand, isSocialCommand, socialNumberCommand, tickSocial, type SocialState } from './socialGames.ts';
 import { profileIdentity } from './profileMentions.ts';
 import {bandwidthReport,reserveApifyRun} from './bandwidth.ts';
 import { getApifyAudio, youtubeId, canonicalYoutube, apifyConfigured, musicStats, setApifyBudgetGuard } from './apifyAudio.ts';
@@ -329,7 +329,7 @@ function loadState(cloudRaw?: string): BotState {
           const saved = Array.isArray(parsed.commands) ? parsed.commands : [];
           const savedByName = new Map(saved.map((command) => [command.name.toLowerCase(), command]));
           const builtIns = base.commands.map((command) => {
-            const prior = savedByName.get(command.name.toLowerCase());
+            const prior = savedByName.get(command.name.toLowerCase()) ?? command.aliases?.map(alias=>savedByName.get(alias.toLowerCase())).find(Boolean);
             if (!prior || prior.isCustom) return command;
             return { ...command, enabled: command.name === 'play' ? true : prior.enabled ?? command.enabled, customReply: prior.customReply };
           });
@@ -1539,6 +1539,10 @@ type IncomingParams = AiContext & {
   hasTargetMention?: boolean;
 };
 export function handleIncomingMessage(params: IncomingParams): Promise<BotReplyPayload> {
+  if (params.chatMode === 'group') {
+    const numbered = socialNumberCommand(botState.social, params.groupId || 'simulator', params.text, botState.config.prefix || '.');
+    if (numbered) params.text = numbered;
+  }
   params.senderId = params.senderAccountIds?.find(id => Object.hasOwn(botState.players, id)) ?? params.senderId;
   const run = async () => {
     const welcome = params.source === 'baileys' ? undefined : takeAfkReturn(params.senderId, params.text);
@@ -1549,7 +1553,7 @@ export function handleIncomingMessage(params: IncomingParams): Promise<BotReplyP
   const input = params.text.trim();
   const prefix = botState.config.prefix || '.';
   const command = input.startsWith(prefix) ? findCommand(input.slice(prefix.length).trim().split(/\s+/)[0]) : undefined;
-  if (command && (['hotpotato', 'mafia', 'play'].includes(command.name) || isPartyKind(command.name))) return run();
+  if (command && (['hotpotato', 'mafia', 'play'].includes(command.name) || isPartyKind(command.name) || isSocialCommand(command.name))) return run();
   return serialize(params, params.senderId + (input.startsWith(prefix) ? ':commands' : ''), run).catch(error => {
     if (error instanceof CommandQueueBusy) return { text: '⏳ Your previous request is still running. Please try again shortly.', handler: 'Command Queue', status: 'error' };
     throw error;
