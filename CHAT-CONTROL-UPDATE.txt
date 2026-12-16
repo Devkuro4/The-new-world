@@ -1,0 +1,3 @@
+Owner only: .chat [on|off|status] or Pieck go to sleep / Pieck wake up in group.
+State uses existing persisted bot config. Sleep blocks ordinary chat, GPT/copilot/perplexity and AI voice chat; games, moderation, explicit utilities remain enabled.
+Group technical error replies intercepted at WhatsApp delivery; owner number must be configured. Reports are best effort, redacted and duplicate-throttled for five minutes per feature/error. Casual fallback at most once per minute across the process. Normal validation and game notices remain public. Errors caught internally by other services may only appear in server logs; this is not a universal process-wide error collector. Live WhatsApp delivery and full build not verified.

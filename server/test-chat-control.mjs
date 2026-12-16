@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {sleepIntent, technicalFailure, safeDiagnostic, quietFallback} from './chatControl.ts';
+assert.equal(sleepIntent('Pieck go to sleep!'),'off');
+assert.equal(sleepIntent('wake up'),'on');
+assert.equal(sleepIntent('@Pieck please wake up'),'on');
+assert.equal(sleepIntent('tell him to go to sleep'),undefined);
+assert.equal(technicalFailure('Groq rate limit reached'),true);
+assert.equal(technicalFailure('Usage: .warn @member'),false);
+assert.ok(!safeDiagnostic('api_key=gsk_abcdef1234567890123456789').includes('gsk_'));
+assert.ok(quietFallback(100000));
+assert.equal(quietFallback(100001),'');
+console.log('Chat control helpers passed');

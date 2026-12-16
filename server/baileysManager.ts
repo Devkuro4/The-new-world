@@ -1,3 +1,4 @@
+import { sleepIntent, modeAllows, technicalFailure, safeDiagnostic, quietFallback } from './chatControl.ts';
 import { conversationPolicy } from './pieckPersonality.ts';
 import { synthesizeVoice, reserveVoice, voiceEnabled, speechText, transcribeVoice, EDGE_VOICES, currentEdgeVoice, voiceSelection } from './pieckVoice.ts';
 import { socialCommand, submitConfession, socialNumberCommand, isSocialCommand } from './socialGames.ts';
@@ -36,7 +37,7 @@ import makeWASocket, {
   type WASocket,
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
-import { botState, handleIncomingMessage, aiReplyThreads, tickCardBattle, tickGroupGames, findCommand, takeAfkReturn, markMafiaReopen, clearMafiaReopen, gameClock, deferGameClock, finishMafiaRoleSetup, cancelPartyRoleSetup, persistState, groupSettingsFor, recordGroupMessage, recordGroupJoin } from './botEngine.ts';
+import { botState, handleIncomingMessage, aiReplyThreads, tickCardBattle, tickGroupGames, findCommand, takeAfkReturn, markMafiaReopen, clearMafiaReopen, gameClock, deferGameClock, finishMafiaRoleSetup, cancelPartyRoleSetup, persistState, operatingMode, groupSettingsFor, recordGroupMessage, recordGroupJoin } from './botEngine.ts';
 import { compactPreviewContent, compactPreviewProtocol, sendCompactOrImage } from './compactPreview.ts';
 import { getThumbBufferByKey, getCommandImageBuffer, resolveLocalAsset } from './assets.ts';
 import type { BotReplyPayload, CommandRole } from '../src/shared/botSchema.ts';
@@ -104,10 +105,11 @@ const cardBattleTimer = setInterval(async () => {
   try {
     const sock = activeSock;
     for (const notice of tickCardBattle()) {
-      if (!notice.group.endsWith('@g.us') || !cachedGroups.some(g => g.id === notice.group)) continue;
+      if (operatingMode(notice.group) !== 'full' || !notice.group.endsWith('@g.us') || !cachedGroups.some(g => g.id === notice.group)) continue;
       try {
         const text = compactBotSpacing(notice.text.replace(/\.(?:cb )?claim/g, `${botState.config.prefix || '.'}claim`));
         const image = notice.artwork ? await loadCardArtwork(notice.artwork) : undefined;
+        if (operatingMode(notice.group) !== 'full') continue;
         if (image) {
           try {
             const sent = await sock.sendMessage(notice.group, { image, caption: text });
@@ -156,11 +158,11 @@ const gameTimer = setInterval(() => {
   const sock = activeSock;
   if (!sock || status !== 'connected') return;
   for (const {group, reply} of tickGroupGames()) {
-    if (!group.endsWith('@g.us')) continue;
+    if (operatingMode(group) !== 'full' || !group.endsWith('@g.us')) continue;
     const arm = ['Mafia','Party Games','Hot Potato'].includes(reply.handler) ? deferGameClock(group, reply.handler as 'Mafia'|'Party Games'|'Hot Potato') : () => {};
-    void enqueueGameNotice(group, async () => { try { if (activeSock === sock) await sendBotReply(sock, group, undefined, reply); } finally { arm(); } }).catch(error => console.warn('[Games] Timed notice failed:', error));
+    void enqueueGameNotice(group, async () => { try { if (activeSock === sock && operatingMode(group) === 'full') await sendBotReply(sock, group, undefined, reply); } finally { arm(); } }).catch(error => console.warn('[Games] Timed notice failed:', error));
   }
-  if(Date.now()-lastScheduleCheck>=1000){lastScheduleCheck=Date.now();for(const [group,g] of Object.entries(botState.community.groups)){if(!group.endsWith('@g.us'))continue;for(const item of g.schedules){if(item.at>Date.now()||scheduledInFlight.has(item))continue;if(item.mode&&botState.activeMafia[group]?.phase==='night')continue;scheduledInFlight.add(item);void (async()=>{try{if(item.mode){await sock.groupSettingUpdate(group,item.mode);groupSettingsFor(group).isOpen=item.mode==='not_announcement';groupMetadataCache.delete(group);}else{const sent=await sock.sendMessage(group,{text:item.text||'Announcement'});trackSentId(sent?.key?.id);}g.schedules=g.schedules.filter(s=>s!==item);persistState();}catch(err){item.at=Date.now()+60000;persistState();console.warn('[Schedule] retry in 60 seconds',err);}finally{scheduledInFlight.delete(item);}})();}}}
+  if(Date.now()-lastScheduleCheck>=1000){lastScheduleCheck=Date.now();for(const [group,g] of Object.entries(botState.community.groups)){if(!group.endsWith('@g.us')||operatingMode(group)!=='full')continue;for(const item of g.schedules){if(item.at>Date.now()||scheduledInFlight.has(item))continue;if(item.mode&&botState.activeMafia[group]?.phase==='night')continue;scheduledInFlight.add(item);void (async()=>{try{if(item.mode){await sock.groupSettingUpdate(group,item.mode);groupSettingsFor(group).isOpen=item.mode==='not_announcement';groupMetadataCache.delete(group);}else{const sent=await sock.sendMessage(group,{text:item.text||'Announcement'});trackSentId(sent?.key?.id);}g.schedules=g.schedules.filter(s=>s!==item);persistState();}catch(err){item.at=Date.now()+60000;persistState();console.warn('[Schedule] retry in 60 seconds',err);}finally{scheduledInFlight.delete(item);}})();}}}
   if (Date.now() - lastReopenRetry >= 30_000) {
     lastReopenRetry = Date.now();
     for (const group of Object.keys(botState.pendingMafiaReopen)) {
@@ -548,6 +550,23 @@ async function sendPieckVoice(sock: WASocket, jid: string, text: string, quoted?
   trackSentId(sent?.key?.id);
 }
 
+const errorReports = new Map<string, { at: number; suppressed: number }>();
+async function reportOwnerError(sock: WASocket, feature: string, error: unknown): Promise<void> {
+  const number = botState.config.ownerNumber.replace(/\D/g, '');
+  if (!/^\d{7,15}$/.test(number) || activeSock !== sock) return;
+  const detail = safeDiagnostic(error);
+  const key = feature + ':' + detail.replace(/\d+/g, '#');
+  const now = Date.now();
+  const previous = errorReports.get(key);
+  if (previous && now - previous.at < 300000) { previous.suppressed++; return; }
+  if (errorReports.size >= 100) errorReports.delete(errorReports.keys().next().value!);
+  errorReports.set(key, {at:now,suppressed:0});
+  try {
+    const sent = await withDeadline(() => sock.sendMessage(number+'@s.whatsapp.net', {text:`Pieck • private error report\nFeature: ${feature}\nTime: ${new Date(now).toISOString()}\nError: ${detail}${previous?.suppressed ? `\nSimilar errors suppressed: ${previous.suppressed}` : ''}`}), 8000, 'Owner error report');
+    trackSentId(sent?.key?.id);
+  } catch { console.warn('[Pieck] Owner error report delivery failed'); }
+}
+
 export async function sendBotReply(
   sock: WASocket,
   remoteJid: string,
@@ -556,6 +575,11 @@ export async function sendBotReply(
   mentions?: string[],
   onTextSent?: (id: string) => void
 ): Promise<void> {
+  if (remoteJid.endsWith('@g.us') && reply.status === 'error' && (reply.handler === 'Error Handler' || technicalFailure(reply.text))) {
+    void reportOwnerError(sock, reply.handler, reply.text);
+    reply = {text: quietFallback(),handler:'Quiet fallback'};
+  }
+  if (!reply.text && ['Chat Sleeping','Quiet fallback','Group Mode'].includes(reply.handler)) return;
   const narrateVerdict = Boolean(reply.courtCase && botState.social?.[remoteJid]?.voiceMode);
   let spokenVerdict = '';
   if(reply.courtCase){
@@ -725,15 +749,16 @@ export async function sendBotReply(
   if (reply.startPendingMedia || reply.pendingMedia) {
     const strict=reply.handler==='Apify';const referenceKey=strict&&reply.pendingLink?`song:${reply.pendingLink}`:undefined;
     if(referenceKey&&await relayReference(sock,remoteJid,referenceKey,'audio',quoted))return;
-    if(strict&&!canUpload('audio')){const sent=await sock.sendMessage(remoteJid,{text:'New music uploads are paused to protect the monthly bandwidth budget. Cached WhatsApp audio can still play.'},{quoted});trackSentId(sent?.key?.id);return;}
+    if(strict&&!canUpload('audio')){void reportOwnerError(sock,'Music','Monthly bandwidth budget reached');const fallback=quietFallback();if(fallback){const sent=await sock.sendMessage(remoteJid,{text:fallback},{quoted});trackSentId(sent?.key?.id);}return;}
     const result = await (reply.startPendingMedia ? reply.startPendingMedia() : reply.pendingMedia!);
     const kind = reply.pendingKind || 'audio';
     if (result.path) {
       await sendMediaFile(sock, remoteJid, quoted, kind, result.path, strict, referenceKey);
     } else {
+      void reportOwnerError(sock, 'Media download', result.reason || 'unknown error');
       const failure = await sock.sendMessage(
         remoteJid,
-        { text: `⚠️ ${kind === 'audio' ? 'Audio' : 'Video'} unavailable: ${result.reason || 'unknown error'}${reply.pendingLink ? `\n🔗 ${reply.pendingLink}` : ''}` },
+        { text: 'couldn’t get that one rn' },
         { quoted }
       );
       trackSentId(failure?.key?.id);
@@ -1083,6 +1108,7 @@ async function startSocket(): Promise<WASocket> {
     try {
       groupMetadataCache.delete(ev.id);groupMetaPending.delete(ev.id);
       const meta = await getGroupMeta(sock, ev.id);
+      if (operatingMode(ev.id) !== 'full') return;
       const groupName = meta?.subject || groupSettingsFor(ev.id).groupName;
       for (const participant of ev.participants) {
         const participantJid = typeof participant === 'string' ? participant : participant.id;
@@ -1128,7 +1154,8 @@ async function startSocket(): Promise<WASocket> {
         if (!remoteJid || remoteJid === 'status@broadcast' || remoteJid.endsWith('@newsletter')) return;
 
         const originalText = extractMessageText(msg);
-        const numericReply = !msg.key.fromMe && remoteJid.endsWith('@g.us') ? socialNumberCommand(botState.social, remoteJid, originalText, prefix) : undefined;
+        const currentMode = operatingMode(remoteJid);
+        const numericReply = currentMode === 'full' && !msg.key.fromMe && remoteJid.endsWith('@g.us') ? socialNumberCommand(botState.social, remoteJid, originalText, prefix) : undefined;
         const rawText = numericReply || originalText;
         // Some linked-device live messages arrive as append. Never replay history,
         // own messages, DMs, or passive XP from append events.
@@ -1145,10 +1172,10 @@ async function startSocket(): Promise<WASocket> {
         const isCommand = rawText.startsWith(prefix);
         measuredCommand=isCommand;
         if (isCommand) watchdog = setTimeout(() => console.warn(`[Baileys] Slow command: stage=${stage}, elapsed=30000ms`), 30000);
-        if (msg.key.fromMe && !isCommand) return;
+        if (msg.key.fromMe && !isCommand && !sleepIntent(rawText, botState.config.botName)) return;
         const taggedOrReplied = isBotTaggedOrReplied(sock, msg, rawText);
-        const respondNormally = isCommand || taggedOrReplied || mentionsName(rawText, botState.config.botName);
-        const moderationCheck = isGroup && groupSettingsFor(remoteJid).antilink && /(?:https?:\/\/|chat\.whatsapp\.com\/)/i.test(rawText);
+        const respondNormally = isCommand || taggedOrReplied || mentionsName(rawText, botState.config.botName) || (msg.key.fromMe && !!sleepIntent(rawText, botState.config.botName));
+        const moderationCheck = isGroup && currentMode === 'full' && groupSettingsFor(remoteJid).antilink && /(?:https?:\/\/|chat\.whatsapp\.com\/)/i.test(rawText);
 
         const text = isCommand ? rawText : stripBotMention(sock, rawText);
 
@@ -1167,7 +1194,7 @@ async function startSocket(): Promise<WASocket> {
           let answer: BotReplyPayload={text:'Use '+token+' <group code> | <message/action>.',handler:'Social'};
           const socialState=botState.social;
           const enabled=findCommand(token.slice(prefix.length))?.enabled;
-          if(enabled&&groupId.endsWith('@g.us')&&cachedGroups.some(g=>g.id===groupId)&&socialState?.[groupId]&&value){
+          if(enabled&&operatingMode(groupId)==='full'&&groupId.endsWith('@g.us')&&cachedGroups.some(g=>g.id===groupId)&&socialState?.[groupId]&&value){
             const meta=await withDeadline(()=>sock.groupMetadata(groupId),8000,'Confession membership').catch(()=>null);
             const ids=identityJids(senderJid,msg.key.remoteJidAlt,meta?.participants||[]);
             const member=meta?.participants.find(m=>identityJids(m.id,undefined,[m]).some(j=>ids.includes(j)));
@@ -1196,8 +1223,8 @@ async function startSocket(): Promise<WASocket> {
         }
         const senderIds = msg.key.fromMe ? ['owner-kuro'] : accountIds(senderJids, botState.config.ownerNumber || '');
         const senderId = senderIds.find(id => Object.hasOwn(botState.players, id)) ?? senderIds[0];
-        if(isGroup && !msg.key.fromMe && senderId) recordGroupMessage(remoteJid,{id:senderId,jid:senderJid,name:msg.pushName||'Member'},rawText,!respondNormally && Boolean(rawText));
-        const welcome = isGroup ? takeAfkReturn(senderId, rawText) : undefined;
+        if(isGroup && currentMode === 'full' && !msg.key.fromMe && senderId) recordGroupMessage(remoteJid,{id:senderId,jid:senderJid,name:msg.pushName||'Member'},rawText,!respondNormally && Boolean(rawText));
+        const welcome = isGroup && currentMode === 'full' ? takeAfkReturn(senderId, rawText) : undefined;
         if (welcome) {
           try {
             const sent = await sock.sendMessage(remoteJid, { text: welcome }, { quoted: msg });
@@ -1223,8 +1250,11 @@ async function startSocket(): Promise<WASocket> {
           senderRole = 'moderator';
         }
 
+        const modeToken = isCommand ? text.slice(prefix.length).trim().split(/\s+/)[0].toLowerCase() : '';
+        if (isGroup && currentMode !== 'full' && !modeAllows(currentMode, modeToken ? findCommand(modeToken)?.name || modeToken : '', senderRole === 'owner')) return;
+        if (isGroup && modeToken === 'mode' && senderRole !== 'owner') return;
         // Apply detectable violations once per message, before game/voice routing.
-        if (isGroup && !msg.key.fromMe && senderRole === 'everyone') {
+        if (isGroup && currentMode === 'full' && !msg.key.fromMe && senderRole === 'everyone') {
           const gs = groupSettingsFor(remoteJid);
           const key = `${remoteJid}:${senderId}`;
           const now = Date.now();
@@ -1254,13 +1284,14 @@ async function startSocket(): Promise<WASocket> {
         const rapidGame = !isGameGuide && (gameCommand === 'hotpotato' || gameCommand === 'mafia' || isPartyKind(gameCommand));
         if (isGroup && gameCommand && isSocialCommand(gameCommand) && socialSpam(`${remoteJid}:${senderId}`)) return;
 
-        if (!respondNormally && !(moderationCheck && senderRole === 'everyone')) return;
+        if (!respondNormally && !(moderationCheck && senderRole === 'everyone') && !(senderRole === 'owner' && sleepIntent(text, botState.config.botName))) return;
 
         const voiceToken = isCommand ? text.slice(prefix.length).trim().split(/\s+/)[0]?.toLowerCase() : '';
+        if (botState.config.chatSleeping && ['askvn','voicechat'].includes(voiceToken)) return;
         if (isGroup && ['vn','askvn','voicechat','voicemode','voices','setvoice'].includes(voiceToken)) {
           const arg = text.slice(prefix.length).trim().slice(voiceToken.length).trim();
           const say = (value: string) => sendBotReply(sock, remoteJid, msg, {text:value,handler:'Voice'});
-          if (!findCommand(voiceToken)?.enabled || (!groupSettingsFor(remoteJid).isOpen && senderRole === 'everyone')) return;
+          if (!findCommand(voiceToken)?.enabled || (currentMode === 'full' && !groupSettingsFor(remoteJid).isOpen && senderRole === 'everyone')) return;
           if (voiceToken === 'voices') {
             const current = currentEdgeVoice(botState.config.edgeVoice);
             await sendBotReply(sock,remoteJid,msg,{handler:'Menu',text:verticalMenu('PIECK VOICES',[
@@ -1299,9 +1330,10 @@ async function startSocket(): Promise<WASocket> {
               question=await transcribeVoice(bytes);
             }
             if (voiceToken !== 'vn') spoken=await askGroqText(question,conversationPolicy('voice'));
+            if (botState.config.chatSleeping && voiceToken !== 'vn') return;
             if (!voiceEnabled() || !canUpload('audio') || !reserveVoice(senderId, Date.now(), remoteJid, senderRole === 'owner')) { await say(spoken); return; }
             await sendPieckVoice(sock, remoteJid, spoken, msg);
-          } catch { await say('🎙️ Voice unavailable.\n\n'+(spoken.slice(0,500)||'I could not process that request. Try again shortly.')); }
+          } catch (error) { void reportOwnerError(sock, 'Voice', error); const fallback=spoken.slice(0,500)||quietFallback(); if(fallback && !(botState.config.chatSleeping && voiceToken !== 'vn')) await say(fallback); }
           return;
         }
 
@@ -1314,10 +1346,11 @@ async function startSocket(): Promise<WASocket> {
         }
 
         stage = 'group-side-effects';
-        const effect: GroupCommandEffect = isGroup
+        const effect: GroupCommandEffect = isGroup && currentMode === 'full'
           ? await handleBaileysGroupCommandSideEffects(sock, remoteJid, msg, text, senderRole, meta)
           : {};
         if (effect.error) {
+          if (technicalFailure(effect.error) || effect.error.startsWith('WhatsApp rejected')) { void reportOwnerError(sock, 'Group command', effect.error); const fallback=quietFallback(); if(fallback) await sendBotReply(sock,remoteJid,msg,{text:fallback,handler:'Quiet fallback'}); return; }
           await sendBotReply(sock, remoteJid, msg, {
             text: `*Command failed*\n${effect.error}`,
             handler: 'Group Admin',
@@ -1382,6 +1415,7 @@ async function startSocket(): Promise<WASocket> {
         const engineStart=performance.now();
         const reply = await handleIncomingMessage(incoming);
         engineMs=performance.now()-engineStart;
+        if (isGroup && modeToken !== 'mode' && !modeAllows(operatingMode(remoteJid), modeToken ? findCommand(modeToken)?.name || modeToken : '', senderRole === 'owner')) return;
 
         if (effect.hiddenAnnouncement && reply.status !== 'error' && reply.status !== 'blocked') {
           try {
@@ -1429,6 +1463,7 @@ async function startSocket(): Promise<WASocket> {
       } catch (err) {
         lastError = err instanceof Error ? err.message : 'Message handler error';
         console.error('[Baileys] incoming message error:', err);
+        void reportOwnerError(sock, 'Incoming message', err);
       } finally { if (watchdog) clearTimeout(watchdog); playKeys.forEach(id=>activePlayUsers.delete(id)); if(measuredCommand&&process.env.PIECK_LATENCY_LOG==='on')console.info(`[Latency] total=${Math.round(performance.now()-started)}ms metadata=${Math.round(metaMs)}ms engine=${Math.round(engineMs)}ms delivery=${Math.round(sendMs)}ms`); }
     })).catch(error => console.error('[WA receive] Batch failed:', error));
   });

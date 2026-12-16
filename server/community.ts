@@ -51,10 +51,10 @@ export function communityCommand(cmd:string,args:string[],ctx:Context):BotReplyP
 }
 
 // Remove settled wars before any future tick can award them again.
-export function settleWars(c:Community,players:Record<string,PlayerProfile>,award:Context['award'],now=Date.now()) {
+export function settleWars(c:Community,players:Record<string,PlayerProfile>,award:Context['award'],now=Date.now(),allowsGroup:(group:string)=>boolean=()=>true) {
  const notices:Array<{group:string;reply:BotReplyPayload}>=[];
  for(const [group,g] of Object.entries(c.groups))for(const [key,w] of Object.entries(g.wars)){
-  if(w.until>now)continue;delete g.wars[key];
+  if(!allowsGroup(group)||w.until>now)continue;delete g.wars[key];
   if(!w.accepted){notices.push({group,reply:{text:'⌛ Guild challenge expired.',handler:'Community'}});continue;}
   const a=w.score[w.a]||0,b=w.score[w.b]||0;const winner=a===b?undefined:a>b?w.a:w.b;const guild=winner?g.guilds[winner]:undefined;
   if(guild&&winner){guild.wins++;guild.treasury+=5000;guild.xp+=100;for(const id of w.participants?.[winner]||Object.keys(guild.members))if(players[id]&&Object.hasOwn(guild.members,id))award(players[id],50);}

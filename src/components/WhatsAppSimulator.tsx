@@ -163,9 +163,9 @@ export const WhatsAppSimulator: React.FC<WhatsAppSimulatorProps> = ({
 
       {/* Chat Messages Canvas */}
       <div className="whatsapp-wallpaper flex-1 overflow-y-auto px-4 py-4 space-y-3">
-        {messages.map((msg) => {
+        {messages.filter(msg => msg.handler !== 'Chat Sleeping').map((msg) => {
           const isUser = msg.sender === 'user';
-          const isNaturalChat = (/^Groq AI \((?!\.|Roast\)|Fun\)|Lyrics\))[^)]+\)$/.test(msg.handler || '') || msg.handler === 'Identity');
+          const isNaturalChat = (/^Groq AI \((?!\.|Roast\)|Fun\)|Lyrics\))[^)]+\)$/.test(msg.handler || '') || ['Identity','Chat Control','Quiet fallback'].includes(msg.handler || ''));
           return (
             <div key={msg.id} className={`group flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
               <div

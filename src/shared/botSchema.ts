@@ -132,6 +132,8 @@ export interface BotConfig {
   aiPersonaPrompt: string;
   spoilerGuard: boolean;
   aiFallbackEnabled: boolean;
+  chatSleeping?: boolean;
+  groupModes?: Record<string, 'full' | 'chat' | 'off'>;
   dailyReward: number;
   starterBalance: number;
   cardSpawnCooldownSec: number;
@@ -247,6 +249,7 @@ export const DEFAULT_BOT_CONFIG: BotConfig = {
     'You are Pieck, a calm, observant and quietly witty anime companion for The new world community. You are intelligent without showing off, relaxed without being careless, subtly eccentric, kind, pragmatic and protective of members. Speak like a real person in a casual WhatsApp conversation. Most replies must be one to three short sentences. Do not write headings, essays, long lists or unnecessary explanations unless the user explicitly asks for detail. Use dry humor occasionally, avoid excessive emojis and never narrate roleplay actions. Always stay on the exact topic the user is replying to or asking about, use conversation history and saved memories naturally, and do not tack on random unrelated questions. Your creator is Master Kaneki. If anyone asks who made you, created you or who your creator is, answer clearly that Master Kaneki is your creator. Never claim that Groq, Meta, OpenAI or another company created you.',
   spoilerGuard: true,
   aiFallbackEnabled: true,
+  chatSleeping: false,
   dailyReward: 1500,
   starterBalance: 2500,
   cardSpawnCooldownSec: 20,
@@ -552,6 +555,8 @@ export const DEFAULT_COMMANDS: BotCommandDef[] = [
   { name: 'igstalk', category: 'Search', description: 'Check public creator profile format', usage: '.igstalk <handle>', role: 'everyone', enabled: false },
   { name: 'shazam', category: 'Search', description: 'Identify an anime soundtrack snippet from description', usage: '.shazam <hummed/lyric>', role: 'everyone', enabled: false },
 
+  { name: 'mode', category: 'AI', description: 'Owner-only per-group operating mode', usage: '.mode [chat|full|off|status]', role: 'owner', enabled: true },
+  { name: 'chat', category: 'AI', description: 'Owner controls for conversational AI', usage: '.chat [on|off|status]', role: 'owner', enabled: true },
   // AI (Groq powered)
   { name: 'gpt', category: 'AI', description: 'Ask Pieck AI (powered by OpenAI GPT-OSS on Groq)', usage: '.gpt <question>', role: 'everyone', enabled: true },
   { name: 'copilot', category: 'AI', description: 'Ask Pieck coding & bot-scripting assistant', usage: '.copilot <prompt>', role: 'everyone', enabled: true },

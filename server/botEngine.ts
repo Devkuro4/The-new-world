@@ -1,3 +1,4 @@
+import { sleepIntent, quietFallback, groupMode, modeAllows } from './chatControl.ts';
 import { conversationPolicy, neutralChatReply } from './pieckPersonality.ts';
 import { socialCommand, isSocialCommand, socialNumberCommand, tickSocial, type SocialState } from './socialGames.ts';
 import { profileIdentity } from './profileMentions.ts';
@@ -410,7 +411,7 @@ export function flushStateNow(): void {
 export function tickCardBattle(): Array<{group: string; text: string; artwork?: CardArtwork}> {
   if (!botState.cardBattle) return [];
   const draft = structuredClone(botState.cardBattle);
-  const notices = cardBattleAdapter.tick(draft);
+  const notices = cardBattleAdapter.tick(draft, (group: string) => operatingMode(group) === 'full');
   if (JSON.stringify(draft) !== JSON.stringify(botState.cardBattle)) {
     botState.cardBattle = draft;
     persistState();
@@ -1540,13 +1541,13 @@ type IncomingParams = AiContext & {
   hasTargetMention?: boolean;
 };
 export function handleIncomingMessage(params: IncomingParams): Promise<BotReplyPayload> {
-  if (params.chatMode === 'group') {
+  if (params.chatMode === 'group' && operatingMode(params.groupId || (params.chatMode === 'group' ? 'simulator' : undefined)) === 'full') {
     const numbered = socialNumberCommand(botState.social, params.groupId || 'simulator', params.text, botState.config.prefix || '.');
     if (numbered) params.text = numbered;
   }
   params.senderId = params.senderAccountIds?.find(id => Object.hasOwn(botState.players, id)) ?? params.senderId;
   const run = async () => {
-    const welcome = params.source === 'baileys' ? undefined : takeAfkReturn(params.senderId, params.text);
+    const welcome = params.source === 'baileys' || operatingMode(params.groupId || (params.chatMode === 'group' ? 'simulator' : undefined)) !== 'full' ? undefined : takeAfkReturn(params.senderId, params.text);
     const reply = await handleIncomingMessageInternal(params);
     return welcome ? { ...reply, text: `${welcome}\n\n${reply.text}`, hideText: false } : reply;
   };
@@ -1572,6 +1573,7 @@ function clearAfk(player?: PlayerProfile): string | undefined {
   return `👋 Welcome back, ${player.name}! You were AFK${elapsed ? ` for ${elapsed}` : ''}. Reason: ${reason}`;
 }
 
+export function operatingMode(group?: string) { return groupMode(botState.config.groupModes, group); }
 export function groupSettingsFor(group?:string) { return settingsFor(botState.community,group,botState.groupSettings); }
 export function recordGroupMessage(group:string, member:Member, text:string, eligible:boolean) {
   observe(botState.community,group,member);
@@ -1600,10 +1602,29 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
 
   const prefix = botState.config.prefix || '.';
   let reply: BotReplyPayload;
+  const mode = operatingMode(params.groupId || (params.chatMode === 'group' ? 'simulator' : undefined));
+  const token = input.startsWith(prefix) ? input.slice(prefix.length).trim().split(/\s+/)[0].toLowerCase() : '';
+  const canonical = token ? findCommand(token)?.name || token : '';
+  if (params.chatMode === 'group' && canonical === 'mode') {
+    if (params.senderRole !== 'owner') return {text:'',handler:'Group Mode'};
+    const group = params.groupId || 'simulator';
+    const action = input.slice(prefix.length).trim().split(/\s+/).slice(1).join(' ').toLowerCase();
+    if (action === 'full' || action === 'chat' || action === 'off') {
+      (botState.config.groupModes ??= {})[group] = action;
+      if (action !== 'full') {
+        if (botState.activeMafia[group]) { markMafiaReopen(group); delete botState.activeMafia[group]; }
+        delete botState.activeHotPotato[group];
+        delete botState.partyGames[group];
+      }
+      persistState();
+    } else if (action && action !== 'status') return {text:`Use ${prefix}mode chat/full/off/status`,handler:'Group Mode'};
+    return {text:`Group mode: ${operatingMode(group)}`,handler:'Group Mode'};
+  }
+  if (params.chatMode === 'group' && mode !== 'full' && !modeAllows(mode, canonical, params.senderRole === 'owner')) return {text:'',handler:'Group Mode'};
 
   try {
     // Check group mute / antilink
-    if (params.chatMode === 'group' && !groupSettingsFor(params.groupId).isOpen && roleLevel(params.senderRole) < 2) {
+    if (params.chatMode === 'group' && mode === 'full' && !groupSettingsFor(params.groupId).isOpen && roleLevel(params.senderRole) < 2) {
       reply = {
         text: `*Group Muted* — Only group admins can message right now. An admin can run *${prefix}open* or *${prefix}unmute*.`,
         handler: 'Group Moderation',
@@ -1614,7 +1635,7 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
     }
 
     if (
-      params.chatMode === 'group' &&
+      params.chatMode === 'group' && mode === 'full' &&
       groupSettingsFor(params.groupId).antilink &&
       roleLevel(params.senderRole) < 2 &&
       /(https?:\/\/|chat\.whatsapp\.com\/)/i.test(input) &&
@@ -1633,28 +1654,28 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
     }
 
     if (!input.startsWith(prefix)) {
+      const intent = params.senderRole === 'owner' ? sleepIntent(input, botState.config.botName) : undefined;
+      if (intent) {
+        botState.config.chatSleeping = intent === 'off';
+        if (intent === 'on') botState.config.aiFallbackEnabled = true;
+        persistState();
+        return {text: intent === 'off' ? 'finally, some peace' : "i'm up i'm up 😭", handler:'Chat Control'};
+      }
+      if (botState.config.chatSleeping || !botState.config.aiFallbackEnabled) return {text:'',handler:'Chat Sleeping'};
       if (/(who (?:made|created|built) you|who is your creator|your creator)/i.test(input)) {
         reply = {
           text: 'Master Kaneki, obviously.',
           handler: 'Identity',
         };
-      } else if (!botState.config.aiFallbackEnabled) {
-        reply = {
-          text: `Type *${prefix}menu* to see ${botState.config.botName}'s commands (or enable AI Natural Chat in Group & AI settings).`,
-          handler: 'Prefix Hint',
-        };
-      } else if (!hasGroqKey()) {
-        captureLocalMemories(player, input);
-        reply = {
-          text: `Hi ${player.name}! Try a command like *${prefix}menu*, *${prefix}card*, *${prefix}anime Frieren*, or *${prefix}daily*. (Configure GROQ_API_KEY in Secrets for natural AI chat.)`,
-          handler: 'Fallback Responder',
-        };
+      } else if (!hasGroqKey() && (params.quotedText || !neutralChatReply(input))) {
+        throw new Error('Groq API key is not configured');
       } else {
         captureLocalMemories(player, input);
         const key = threadKey(params, player.id);
         const directReply = params.quotedText ? undefined : neutralChatReply(input);
         if (directReply === undefined) botState.stats.totalAiCalls += 1;
         const aiText = directReply ?? await askGroqText(chatPrompt(params, params.senderName, input), buildAiSystemInstruction(player, input), getAiHistory(key));
+        if (botState.config.chatSleeping) return {text:"",handler:"Chat Sleeping"};
         appendAiTurn(key, input, aiText);
         aiReplyThreads.set(params, key);
         reply = {
@@ -1672,6 +1693,18 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
     const argStr = restTokens.join(' ').trim();
     const cmdDef = findCommand(rawCmd);
 
+    if (cmdDef?.name === 'chat' && cmdDef.enabled) {
+      if (params.senderRole !== 'owner') return {text:'Owner only.',handler:'Chat Control',status:'blocked'};
+      const action = argStr.toLowerCase();
+      if (!['','on','off','status'].includes(action)) return {text:`Use ${prefix}chat on/off/status`,handler:'Chat Control'};
+      if (action !== 'status') {
+        botState.config.chatSleeping = action === 'off' || (action === '' && !botState.config.chatSleeping && botState.config.aiFallbackEnabled);
+        if (!botState.config.chatSleeping) botState.config.aiFallbackEnabled = true;
+        persistState();
+      }
+      return {text: botState.config.chatSleeping || !botState.config.aiFallbackEnabled ? 'chat is off' : 'chat is on',handler:'Chat Control'};
+    }
+    if (botState.config.chatSleeping && ['gpt','copilot','perplexity','askvn','voicechat'].includes(cmdDef?.name || '')) return {text:'',handler:'Chat Sleeping'};
     if (!cmdDef) {
       reply = {
         text: `Unknown command *${prefix}${rawCmd}*. Send *${prefix}menu* to browse all ${botState.config.bannerTitle} commands.`,
@@ -1881,7 +1914,7 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unexpected bot engine error';
     reply = {
-      text: `⚠️ *${botState.config.botName} Error*\n${message}`,
+      text: params.source === 'baileys' ? message : quietFallback(),
       handler: 'Error Handler',
       status: 'error',
     };
@@ -2083,12 +2116,12 @@ export function tickGroupGames(now = Date.now()): Array<{group: string; reply: B
       notices.push({group, reply: explodePotato(group, game, 'Time ran out.')}); changed = true;
     }
   }
-  const wars = settleWars(botState.community,botState.players,awardXp,now);
+  const wars = settleWars(botState.community,botState.players,awardXp,now, group => operatingMode(group) === 'full');
   notices.push(...wars);
   const partyNotices = partyEngine().tick(now);
   notices.push(...partyNotices);
   if (changed || partyNotices.length || wars.length) persistState();
-  const socialNotices = tickSocial(botState.social ??= {},now,botState.config.prefix||'.');
+  const socialNotices = tickSocial(botState.social ??= {},now,botState.config.prefix||'.', group => operatingMode(group) === 'full');
   notices.push(...socialNotices);
   if (socialNotices.length) persistState();
   return notices;
