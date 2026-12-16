@@ -165,6 +165,7 @@ export const WhatsAppSimulator: React.FC<WhatsAppSimulatorProps> = ({
       <div className="whatsapp-wallpaper flex-1 overflow-y-auto px-4 py-4 space-y-3">
         {messages.map((msg) => {
           const isUser = msg.sender === 'user';
+          const isNaturalChat = (/^Groq AI \((?!\.|Roast\)|Fun\)|Lyrics\))[^)]+\)$/.test(msg.handler || '') || msg.handler === 'Identity');
           return (
             <div key={msg.id} className={`group flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
               <div
@@ -176,7 +177,7 @@ export const WhatsAppSimulator: React.FC<WhatsAppSimulatorProps> = ({
                   <div className="mb-1 flex items-center justify-between gap-3 text-[11px] font-medium text-emerald-700">
                     <span>{msg.senderLabel}</span>
                     <div className="flex items-center gap-2">
-                      {msg.handler && <span className="font-normal text-slate-400">{msg.handler}</span>}
+                      {msg.handler && !isNaturalChat && <span className="font-normal text-slate-400">{msg.handler}</span>}
                       <button
                         type="button"
                         onClick={() => handleReplyClick(msg)}
@@ -184,7 +185,7 @@ export const WhatsAppSimulator: React.FC<WhatsAppSimulatorProps> = ({
                         className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-500 hover:bg-slate-100 hover:text-emerald-700 transition-colors"
                       >
                         <Reply className="h-3 w-3" />
-                        <span>Reply</span>
+                        {!isNaturalChat && <span>Reply</span>}
                       </button>
                     </div>
                   </div>
