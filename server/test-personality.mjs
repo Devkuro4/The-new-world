@@ -9,7 +9,7 @@ assert.ok(voice.includes('at most 12 words'));
 const engine=readFileSync(new URL('./botEngine.ts',import.meta.url),'utf8');
 const wa=readFileSync(new URL('./baileysManager.ts',import.meta.url),'utf8');
 assert.ok(engine.includes('${conversationPolicy()}'));
-assert.ok(wa.includes("askGroqText(question,conversationPolicy('voice'))"));
+assert.ok(wa.includes("askGroqText(question,conversationPolicy('voice'), [], 'casual')"));
 assert.ok(wa.includes("voiceToken !== 'vn'"));
 console.log('PASS: shared personality policy and integration anchors');
 

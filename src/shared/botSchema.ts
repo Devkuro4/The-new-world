@@ -555,6 +555,7 @@ export const DEFAULT_COMMANDS: BotCommandDef[] = [
   { name: 'igstalk', category: 'Search', description: 'Check public creator profile format', usage: '.igstalk <handle>', role: 'everyone', enabled: false },
   { name: 'shazam', category: 'Search', description: 'Identify an anime soundtrack snippet from description', usage: '.shazam <hummed/lyric>', role: 'everyone', enabled: false },
 
+  { name: 'ai', category: 'AI', description: 'Owner AI provider controls', usage: '.ai [status|usage|auto|groq|gemini|mistral]', role: 'owner', enabled: true },
   { name: 'mode', category: 'AI', description: 'Owner-only per-group operating mode', usage: '.mode [chat|full|off|status]', role: 'owner', enabled: true },
   { name: 'chat', category: 'AI', description: 'Owner controls for conversational AI', usage: '.chat [on|off|status]', role: 'owner', enabled: true },
   // AI (Groq powered)

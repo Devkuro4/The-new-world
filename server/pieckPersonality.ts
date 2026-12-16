@@ -15,5 +15,6 @@ export function neutralChatReply(input: string): string | undefined {
   if (/^(gm|good morning|morning+)$/.test(value)) return 'morninggg';
   if (/^(gn|good night|goodnight)$/.test(value)) return 'goodnight';
   if (/^(um+m*|uh+h*|erm+m*)$/.test(value)) return 'hm?';
+  if (/^(thanks|thank you|thx|ty)$/.test(value)) return 'anytime';
   return undefined;
 }

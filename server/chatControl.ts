@@ -24,6 +24,6 @@ export function groupMode(modes: Record<string, GroupMode> | undefined, group?: 
   return group && (modes?.[group] === 'chat' || modes?.[group] === 'off') ? modes[group] : 'full';
 }
 export function modeAllows(mode: GroupMode, command: string, owner: boolean): boolean {
-  if (command === 'mode' || command === 'chat') return owner;
+  if (command === 'mode' || command === 'chat' || command === 'ai') return owner;
   return mode === 'full' || (mode === 'chat' && ['', 'gpt', 'copilot', 'perplexity', 'askvn', 'voicechat'].includes(command));
 }

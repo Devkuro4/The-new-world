@@ -45,7 +45,7 @@ import {
   type GroupSettings,
   type PlayerProfile,
 } from '../src/shared/botSchema.ts';
-import { askGroqText, hasGroqKey, GROQ_MODEL, type GroqChatMessage } from './groqClient.ts';
+import { askGroqText, hasGroqKey, aiControl, classifyAi, aiSnapshot, restoreAiSnapshot, setAiPersistence, type GroqChatMessage } from './groqClient.ts';
 import { applyTextUi, buildMenuUi, formatDesignERail, compactBotSpacing } from './textUi.ts';
 import { ASSET_DIR, getCommandPreviewPath, getThumbImageUrl, resolveThumbKey } from './assets.ts';
 import {
@@ -120,6 +120,7 @@ interface HotPotatoGame {
 }
 
 export interface BotState {
+  aiRouter?: import("./groqClient.ts").AiRouterSnapshot;
   social?: SocialState;
   community: Community;
   cardBattle?: Record<string, any>;
@@ -373,6 +374,8 @@ function loadState(cloudRaw?: string): BotState {
 }
 
 export const botState: BotState = loadState();
+restoreAiSnapshot(botState.aiRouter);
+setAiPersistence(()=>{botState.aiRouter=aiSnapshot();persistState();});
 
 if (botState.config.creatorName.trim().toLowerCase() === 'kuro') {
   botState.config.creatorName = DEFAULT_BOT_CONFIG.creatorName;
@@ -384,7 +387,7 @@ if (/created by kuro|gemini 4 hydrogen|Ask a short follow-up question when it ma
 export async function restoreCloudState(): Promise<void> {
   if (!cloudEnabled) return;
   const raw = await readCloud('bot-state');
-  if (raw !== null) { JSON.parse(raw); Object.assign(botState, loadState(raw)); }
+  if (raw !== null) { JSON.parse(raw); Object.assign(botState, loadState(raw)); restoreAiSnapshot(botState.aiRouter); }
   persistState();
 }
 
@@ -1605,6 +1608,10 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
   const mode = operatingMode(params.groupId || (params.chatMode === 'group' ? 'simulator' : undefined));
   const token = input.startsWith(prefix) ? input.slice(prefix.length).trim().split(/\s+/)[0].toLowerCase() : '';
   const canonical = token ? findCommand(token)?.name || token : '';
+  if (canonical === 'ai') {
+    if (params.senderRole !== 'owner') return {text:'',handler:'Group Mode'};
+    return {text:aiControl(input.slice(prefix.length).trim().split(/\s+/)[1]?.toLowerCase() || 'status'),handler:'AI Control'};
+  }
   if (params.chatMode === 'group' && canonical === 'mode') {
     if (params.senderRole !== 'owner') return {text:'',handler:'Group Mode'};
     const group = params.groupId || 'simulator';
@@ -1668,19 +1675,19 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
           handler: 'Identity',
         };
       } else if (!hasGroqKey() && (params.quotedText || !neutralChatReply(input))) {
-        throw new Error('Groq API key is not configured');
+        throw new Error('AI API key is not configured');
       } else {
         captureLocalMemories(player, input);
         const key = threadKey(params, player.id);
         const directReply = params.quotedText ? undefined : neutralChatReply(input);
         if (directReply === undefined) botState.stats.totalAiCalls += 1;
-        const aiText = directReply ?? await askGroqText(chatPrompt(params, params.senderName, input), buildAiSystemInstruction(player, input), getAiHistory(key));
+        const aiText = directReply ?? await askGroqText(chatPrompt(params, params.senderName, input), buildAiSystemInstruction(player, input), getAiHistory(key), classifyAi(input, !!params.quotedText));
         if (botState.config.chatSleeping) return {text:"",handler:"Chat Sleeping"};
         appendAiTurn(key, input, aiText);
         aiReplyThreads.set(params, key);
         reply = {
           text: aiText,
-          handler: `Groq AI (${GROQ_MODEL})`,
+          handler: 'Groq AI (Auto)',
         };
       }
       recordLog(params, input, reply, Date.now() - started);
@@ -4708,7 +4715,7 @@ async function executeBuiltInCommand(
     const key = conversational ? threadKey(context, player.id) : '';
     if (conversational && argStr) captureLocalMemories(player, argStr);
     const task = cmd === 'tldr' ? 'Summarize concisely: ' : cmd === 'imagine' ? 'Write an anime art prompt: ' : cmd === 'copilot' ? 'Answer as a programming expert: ' : '';
-    const answer = await askGroqText(chatPrompt(context, player.name, task + (argStr || (quotedText ? 'Respond to the quoted message.' : effectiveInput))), conversational ? buildAiSystemInstruction(player, argStr) : buildSystemInstruction(), conversational ? getAiHistory(key) : []);
+    const answer = await askGroqText(chatPrompt(context, player.name, task + (argStr || (quotedText ? 'Respond to the quoted message.' : effectiveInput))), conversational ? buildAiSystemInstruction(player, argStr) : buildSystemInstruction(), conversational ? getAiHistory(key) : [], conversational ? classifyAi(effectiveInput, !!quotedText) : 'standard');
     if (conversational) {
       appendAiTurn(key, argStr || 'Respond to the quoted message.', answer);
       if (aiContext) aiReplyThreads.set(aiContext, key);
