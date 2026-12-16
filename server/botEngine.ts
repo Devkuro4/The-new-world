@@ -1,3 +1,4 @@
+import { socialCommand, isSocialCommand, tickSocial, type SocialState } from './socialGames.ts';
 import { profileIdentity } from './profileMentions.ts';
 import {bandwidthReport,reserveApifyRun} from './bandwidth.ts';
 import { getApifyAudio, youtubeId, canonicalYoutube, apifyConfigured, musicStats, setApifyBudgetGuard } from './apifyAudio.ts';
@@ -117,6 +118,7 @@ interface HotPotatoGame {
 }
 
 export interface BotState {
+  social?: SocialState;
   community: Community;
   cardBattle?: Record<string, any>;
   config: BotConfig;
@@ -1716,6 +1718,16 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
     }
 
     botState.stats.totalCommands += 1;
+    if (!cmdDef.isCustom && isSocialCommand(cmdDef.name)) {
+      if (params.chatMode !== 'group') return {text:'Group only.',handler:'Social',status:'blocked'};
+      const person = {id:player.id,name:player.name,jid:params.reactionSenderJid};
+      const targetId = params.targetAccountIds?.find(id=>Object.hasOwn(botState.players,id)) ?? params.targetAccountIds?.[0];
+      const target = targetId ? {id:targetId,name:botState.players[targetId]?.name||'Member',jid:params.reactionTargetJid} : undefined;
+      const quotedAuthor = params.quotedSenderId && target && !params.hasTargetMention ? {...target,jid:params.quotedSenderId} : undefined;
+      const result = socialCommand(botState.social ??= {},cmdDef.name,argStr,{group:params.groupId||'simulator',person,target,quotedAuthor,quotedText:params.quotedText,role:params.senderRole,prefix,mediaBuffer:params.mediaBuffer&&params.mediaBuffer.length<=1024*1024?params.mediaBuffer:undefined});
+      recordLog(params,input,result,Date.now()-started);persistState();return result;
+    }
+
 
     if (cmdDef.isCustom && cmdDef.customReply) {
       reply = {
@@ -2070,6 +2082,9 @@ export function tickGroupGames(now = Date.now()): Array<{group: string; reply: B
   const partyNotices = partyEngine().tick(now);
   notices.push(...partyNotices);
   if (changed || partyNotices.length || wars.length) persistState();
+  const socialNotices = tickSocial(botState.social ??= {},now,botState.config.prefix||'.');
+  notices.push(...socialNotices);
+  if (socialNotices.length) persistState();
   return notices;
 }
 

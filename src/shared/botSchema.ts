@@ -169,6 +169,7 @@ export interface CommandThumbnail {
 }
 
 export interface BotReplyPayload {
+  socialVerdict?: 'guilty' | 'not-guilty';
   text: string;
   imageUrl?: string;
   reactionTag?: string;
@@ -288,6 +289,45 @@ export const DEFAULT_CARDS: AnimeCard[] = [
 ];
 
 export const DEFAULT_COMMANDS: BotCommandDef[] = [
+  {name:'confess',category:'Fun',description:'Social entertainment: confess',usage:'.confess',role:'everyone',enabled:true},
+  {name:'confessreview',category:'Fun',description:'Social entertainment: confessreview',usage:'.confessreview',role:'everyone',enabled:true},
+  {name:'confessions',category:'Fun',description:'Social entertainment: confessions',usage:'.confessions',role:'everyone',enabled:true},
+  {name:'memebattle',category:'Fun',description:'Social entertainment: memebattle',usage:'.memebattle',role:'everyone',enabled:true},
+  {name:'memesubmit',category:'Fun',description:'Social entertainment: memesubmit',usage:'.memesubmit',role:'everyone',enabled:true},
+  {name:'animequiz',category:'Fun',description:'Social entertainment: animequiz',usage:'.animequiz',role:'everyone',enabled:true},
+  {name:'musicquiz',category:'Fun',description:'Social entertainment: musicquiz',usage:'.musicquiz',role:'everyone',enabled:true},
+  {name:'detective',category:'Fun',description:'Social entertainment: detective',usage:'.detective',role:'everyone',enabled:true},
+  {name:'feud',category:'Fun',description:'Social entertainment: feud',usage:'.feud',role:'everyone',enabled:true},
+  {name:'socialguess',category:'Fun',description:'Social entertainment: socialguess',usage:'.socialguess',role:'everyone',enabled:true},
+  {name:'personality',category:'Fun',description:'Social entertainment: personality',usage:'.personality',role:'everyone',enabled:true},
+  {name:'weeklyawards',category:'Fun',description:'Social entertainment: weeklyawards',usage:'.weeklyawards',role:'everyone',enabled:true},
+  {name:'socialmenu',category:'Fun',description:'Social entertainment menu',usage:'.socialmenu',role:'everyone',enabled:true},
+  {name:'court',category:'Fun',description:'Opt-in fictional court',usage:'.court',role:'everyone',enabled:true},
+  {name:'roastbattle',category:'Fun',description:'Opt-in friendly roast contest',usage:'.roastbattle',role:'everyone',enabled:true},
+  {name:'quote',category:'Fun',description:'Save your own or request consent for a quoted message',usage:'.quote',role:'everyone',enabled:true},
+  {name:'quotes',category:'Fun',description:'Browse approved quotes',usage:'.quotes',role:'everyone',enabled:true},
+  {name:'randomquote',category:'Fun',description:'Random approved quote',usage:'.randomquote',role:'everyone',enabled:true},
+  {name:'quotelike',category:'Fun',description:'Vote for a quote',usage:'.quotelike',role:'everyone',enabled:true},
+  {name:'gcawards',category:'Fun',description:'Open or view community awards',usage:'.gcawards',role:'everyone',enabled:true},
+  {name:'nominate',category:'Fun',description:'Nominate a consenting member',usage:'.nominate',role:'everyone',enabled:true},
+  {name:'gcnews',category:'Fun',description:'Group entertainment newspaper',usage:'.gcnews',role:'everyone',enabled:true},
+  {name:'wrapped',category:'Fun',description:'Group social highlights',usage:'.wrapped',role:'everyone',enabled:true},
+  {name:'gcpoll',category:'Fun',description:'Open a group poll',usage:'.gcpoll',role:'everyone',enabled:true},
+  {name:'hottake',category:'Fun',description:'Start a playful debate',usage:'.hottake',role:'everyone',enabled:true},
+  {name:'storychain',category:'Fun',description:'Build a group story',usage:'.storychain',role:'everyone',enabled:true},
+  {name:'fortune',category:'Fun',description:'Daily playful fortune',usage:'.fortune',role:'everyone',enabled:true},
+  {name:'challenge',category:'Fun',description:'Daily harmless group challenge',usage:'.challenge',role:'everyone',enabled:true},
+  {name:'socialvote',category:'Fun',description:'Vote in a social activity',usage:'.socialvote',role:'everyone',enabled:true},
+  {name:'socialaccept',category:'Fun',description:'Accept an invitation',usage:'.socialaccept',role:'everyone',enabled:true},
+  {name:'socialdecline',category:'Fun',description:'Decline an invitation',usage:'.socialdecline',role:'everyone',enabled:true},
+  {name:'socialsay',category:'Fun',description:'Submit your turn',usage:'.socialsay',role:'everyone',enabled:true},
+  {name:'socialend',category:'Fun',description:'End your activity',usage:'.socialend',role:'everyone',enabled:true},
+  {name:'socialopt',category:'Fun',description:'Opt in or out of nominations',usage:'.socialopt',role:'everyone',enabled:true},
+  {name:'quoteapprove',category:'Fun',description:'Approve a quote',usage:'.quoteapprove',role:'everyone',enabled:true},
+  {name:'quotedelete',category:'Fun',description:'Remove your quote',usage:'.quotedelete',role:'everyone',enabled:true},
+  {name:'socialsettings',category:'Fun',description:'Configure random group moments',usage:'.socialsettings',role:'everyone',enabled:true},
+  {name:'gcwyr',category:'Fun',description:'Would you rather poll',usage:'.gcwyr',role:'everyone',enabled:true},
+
   { name: 'jobs', category: 'Economy', description: 'Jobs features', usage: '.jobs', role: 'everyone', enabled: true },
   { name: 'guild', category: 'Events & Guilds', description: 'Guild features', usage: '.guild', role: 'everyone', enabled: true },
   { name: 'missions', category: 'Events & Guilds', description: 'Missions features', usage: '.missions', role: 'everyone', enabled: true },

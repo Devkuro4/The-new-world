@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {socialCommand,tickSocial} from './socialGames.ts';
+const s={},A={id:'a',name:'A',jid:'1@s.whatsapp.net'},B={id:'b',name:'B',jid:'2@s.whatsapp.net'},C={id:'c',name:'C'};
+const run=(cmd,arg='',person=A,extra={},now=10)=>socialCommand(s,cmd,arg,{group:'g',person,target:B,role:'everyone',prefix:'.',...extra},now);
+assert.match(run('court','@2 sticker theft').text,/GC COURT/);
+assert.match(run('socialaccept','',C).text,/not yours/);
+run('socialaccept','',B);assert.match(run('socialsay','defence',B).text,/Not your turn/);run('socialsay','evidence');run('socialsay','defence',B);assert.match(run('socialvote','1').text,/cannot vote/);run('socialvote','1',C);assert.match(tickSocial(s,70000,'.')[0].reply.text,/Guilty \(fictional\): 1/);
+run('quote','',A,{quotedAuthor:B,quotedText:'a funny message'});assert.match(run('quotes').text,/No approved/);assert.match(run('quoteapprove','1',C).text,/Only the author/);run('quoteapprove','1',B);assert.match(run('quotes').text,/a funny message/);run('quotedelete','1',B);assert.match(run('quotes').text,/No approved/);
+run('gcawards','Meme legend');assert.match(run('nominate').text,/opted-in/);run('socialopt','on',B);run('nominate');tickSocial(s,130000,'.');run('socialvote','1',C,{},130001);tickSocial(s,200000,'.');assert.equal(s.g.wins.b,1);
+assert.match(run('socialsettings','60').text,/Staff only/);run('socialsettings','60',A,{role:'admin'});assert.equal(s.g.autoMinutes,60);
+assert.deepEqual(JSON.parse(JSON.stringify(s)),s);console.log('PASS: court, consent, voting, quote privacy, awards, admin settings, persistence shape');
+const {submitConfession}=await import('./socialGames.ts');
+run('confessions','on',A,{role:'admin'});assert.match(submitConfession(s,'g','I like the memes').text,/Submitted/);assert.match(run('confessreview','list',A,{role:'admin'}).text,/Review privately/);assert.match(run('confessreview','list',A,{role:'admin',privateReview:true}).text,/I like the memes/);assert.match(run('confessreview','approve 1',A,{role:'admin',privateReview:true}).groupMessages[0].text,/I like the memes/);assert.equal(s.g.confessionQueue.length,0);
+run('memebattle','Funny exam');run('memesubmit','First caption');const image=run('memesubmit','',B,{mediaBuffer:new Uint8Array([1,2,3])});assert.equal(image.imageBuffer.length,3);tickSocial(s,180011,'.');assert.match(run('socialvote','1',A,{},180012).text,/cannot vote/);run('socialvote','2',C,{},180012);tickSocial(s,250000,'.');assert.equal(s.g.wins.b,2);
+run('animequiz');const ans=s.g.activity.turn+1;assert.match(run('socialguess',String(ans),C).text,/wins/);assert.equal(s.g.wins.c,1);
+run('weeklyawards','on',A,{role:'admin'});assert.equal(s.g.weekly,true);assert.match(tickSocial(s,604800011,'.')[0].reply.text,/Weekly awards/);
+console.log('PASS: private confession moderation, meme image payload, voting, quiz scoring and weekly awards');

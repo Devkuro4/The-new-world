@@ -1,3 +1,5 @@
+import { socialCommand, submitConfession } from './socialGames.ts';
+import { askGroqText, hasGroqKey } from './groqClient.ts';
 import { JpegCache } from './jpegCache.ts';
 import {canUpload,reserveUpload,countTraffic,bandwidthMode,bandwidthGuardEnabled} from './bandwidth.ts';
 import {getMediaRef,saveMediaRef,forgetMediaRef} from './mediaReferences.ts';
@@ -536,6 +538,12 @@ export async function sendBotReply(
   mentions?: string[],
   onTextSent?: (id: string) => void
 ): Promise<void> {
+  if(reply.socialVerdict){
+    const fallback=reply.socialVerdict==='guilty'?'The court recommends one imaginary trophy for dramatic flair.':'The court awards an imaginary certificate of innocence.';
+    // Only the fictional outcome, not names or testimony, goes to the model.
+    const line=hasGroqKey()?await withDeadline(()=>askGroqText('Fictional outcome: '+reply.socialVerdict,'Write one silly, kind fictional courtroom closing line. No names, insults, real punishments, threats, requests or personal data. Maximum 25 words.'),5000,'Court commentary').catch(()=>fallback):fallback;
+    reply={...reply,text:reply.text+'\n\n'+line.replace(/[\r\n]+/g,' ').slice(0,180),socialVerdict:undefined};
+  }
   mentions = [...new Set([...(mentions || []), ...(reply.mentions || [])])];
   const partySetup = reply.privateMessages?.length && reply.handler === 'Party Games' ? botState.partyGames[remoteJid] : undefined;
   if (reply.privateMessages?.length && reply.handler === 'Party Games' && (!partySetup || partySetup.sessionId !== reply.partySessionId)) return;
@@ -1095,7 +1103,8 @@ async function startSocket(): Promise<WASocket> {
         if (!rawText && !(inner?.imageMessage||inner?.videoMessage||inner?.audioMessage||inner?.documentMessage||inner?.stickerMessage)) return;
         const isGroup = remoteJid.endsWith('@g.us');
         const isMafiaDm = !isGroup && rawText.toLowerCase().startsWith(`${prefix}mafia`);
-        if (!isGroup && !isMafiaDm) { receiveLog('ignored: direct message'); return; }
+        const isConfessionDm = !isGroup && !msg.key.fromMe && [prefix+'confess',prefix+'confessreview'].includes(rawText.trim().split(/\s+/)[0].toLowerCase());
+        if (!isGroup && !isMafiaDm && !isConfessionDm) { receiveLog('ignored: direct message'); return; }
 
         const isCommand = rawText.startsWith(prefix);
         measuredCommand=isCommand;
@@ -1114,6 +1123,26 @@ async function startSocket(): Promise<WASocket> {
           if (observedMessageIds.has(key)) { receiveLog('ignored: duplicate message', isCommand); return; }
           observedMessageIds.add(key);
           if (observedMessageIds.size > 20000) observedMessageIds.delete(observedMessageIds.values().next().value!);
+        }
+        if (isConfessionDm) {
+          const token=rawText.trim().split(/\s+/)[0].toLowerCase();
+          const body=rawText.trim().slice(token.length).trim();const split=body.indexOf('|');
+          const groupId=split<0?'':body.slice(0,split).trim();const value=split<0?'':body.slice(split+1).trim();
+          let answer: BotReplyPayload={text:'Use '+token+' <group code> | <message/action>.',handler:'Social'};
+          const socialState=botState.social;
+          const enabled=findCommand(token.slice(prefix.length))?.enabled;
+          if(enabled&&groupId.endsWith('@g.us')&&cachedGroups.some(g=>g.id===groupId)&&socialState?.[groupId]&&value){
+            const meta=await withDeadline(()=>sock.groupMetadata(groupId),8000,'Confession membership').catch(()=>null);
+            const ids=identityJids(senderJid,msg.key.remoteJidAlt,meta?.participants||[]);
+            const member=meta?.participants.find(m=>identityJids(m.id,undefined,[m]).some(j=>ids.includes(j)));
+            if(member&&activeSock===sock){
+              if(token===prefix+'confess') answer=submitConfession(socialState,groupId,value);
+              else if(member.admin==='admin'||member.admin==='superadmin') answer=socialCommand(socialState,'confessreview',value,{group:groupId,person:{id:'reviewer',name:'Staff'},role:'admin',prefix,privateReview:true});
+              else answer={text:'Only group admins can review.',handler:'Social'};
+              persistState();
+            }else answer={text:'Group membership could not be verified.',handler:'Social'};
+          }
+          if(activeSock===sock)await sendBotReply(sock,remoteJid,undefined,answer);return;
         }
         if (isCommand) receiveLog(`command accepted; type=${upsert.type}`, true);
         stage = 'metadata';
@@ -1205,7 +1234,8 @@ async function startSocket(): Promise<WASocket> {
           cmdToken === 'setavatar' ||
           cmdToken === 'setcover' ||
           cmdToken === 'setbanner' ||
-          cmdToken === 'setbg'
+          cmdToken === 'setbg' ||
+          cmdToken === 'memesubmit'
             ? await extractImageMediaBuffer(sock, msg)
             : undefined;
 
