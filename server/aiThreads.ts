@@ -1,8 +1,9 @@
+import { createSerialQueue } from './operationDeadline.ts';
 export type AiContext = { source: string; chatMode: string; groupId?: string; messageId?: string; quotedMessageId?: string; quotedSenderId?: string; quotedText?: string };
 export type Turn = { role: 'user' | 'assistant'; content: string; timestamp: string };
 const anchors = new Map<string, { owner: string; thread: string }>();
 const latest = new Map<string, string>();
-const pending = new Map<string, Promise<unknown>>();
+const enqueue = createSerialQueue();
 const scope = (c: AiContext) => JSON.stringify([c.source, c.chatMode, c.groupId || 'unknown']);
 const base = (c: AiContext, owner: string) => JSON.stringify([scope(c), owner]);
 const anchorKey = (c: AiContext, id: string) => JSON.stringify([scope(c), id]);
@@ -21,9 +22,7 @@ export function linkReply(c: AiContext, owner: string, key: string, replyId: str
 }
 export function serialize<T>(c: AiContext, owner: string, run: () => Promise<T>): Promise<T> {
   const key = base(c, owner);
-  const next = (pending.get(key) || Promise.resolve()).catch(() => {}).then(run);
-  pending.set(key, next);
-  return next.finally(() => { if (pending.get(key) === next) pending.delete(key); });
+  return enqueue(key, run);
 }
 export function clearThreads(store: Record<string, Turn[]>, owner: string) {
   delete store[owner];

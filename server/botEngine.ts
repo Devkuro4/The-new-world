@@ -17,6 +17,7 @@ const CARD_BATTLE_ROSTER_VERSION = 'exact-card-variants-v1';
 import { reactions, mentionLabel } from './animeReactions.ts';
 import { cloudEnabled, readCloud, queueBotSnapshot } from './supabaseStore.ts';
 import { type AiContext, threadKey, serialize, clearThreads, relevantMemories, chatPrompt } from './aiThreads.ts';
+import { CommandQueueBusy } from './operationDeadline.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1547,7 +1548,10 @@ export function handleIncomingMessage(params: IncomingParams): Promise<BotReplyP
   const prefix = botState.config.prefix || '.';
   const command = input.startsWith(prefix) ? findCommand(input.slice(prefix.length).trim().split(/\s+/)[0]) : undefined;
   if (command && (['hotpotato', 'mafia', 'play'].includes(command.name) || isPartyKind(command.name))) return run();
-  return serialize(params, params.senderId + (input.startsWith(prefix) ? ':commands' : ''), run);
+  return serialize(params, params.senderId + (input.startsWith(prefix) ? ':commands' : ''), run).catch(error => {
+    if (error instanceof CommandQueueBusy) return { text: '⏳ Your previous request is still running. Please try again shortly.', handler: 'Command Queue', status: 'error' };
+    throw error;
+  });
 }
 function clearAfk(player?: PlayerProfile): string | undefined {
   if (!player?.afkReason) return undefined;

@@ -15,6 +15,7 @@ import { mentionsName, reactionVideo } from './animeReactions.ts';
 import { cloudEnabled } from './supabaseStore.ts';
 import { useCloudAuthState, clearCloudSession, inspectCloudSession, hasCloudSession } from './cloudAuth.ts';
 import { linkReply } from './aiThreads.ts';
+import { withDeadline } from './operationDeadline.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import makeWASocket, {
@@ -355,7 +356,7 @@ async function getGroupMeta(sock: WASocket, groupJid: string): Promise<GroupMeta
 async function refreshGroupMeta(sock:WASocket,groupJid:string):Promise<GroupMetadata|null>{
   const pending = groupMetaPending.get(groupJid);
   if (pending) return pending;
-  const request = sock.groupMetadata(groupJid).then(meta => { if(activeSock===sock && groupMetaPending.get(groupJid)===request)cacheMetadata(groupJid, meta); return groupMetaPending.get(groupJid)===request?meta:null; }).catch(() => null).finally(() => {if(groupMetaPending.get(groupJid)===request)groupMetaPending.delete(groupJid);});
+  const request = withDeadline(() => sock.groupMetadata(groupJid), 8000, 'Group metadata').then(meta => { if(activeSock===sock && groupMetaPending.get(groupJid)===request)cacheMetadata(groupJid, meta); return groupMetaPending.get(groupJid)===request?meta:null; }).catch(error => { console.warn('[Baileys] Group metadata unavailable:', error instanceof Error ? error.message : String(error)); return null; }).finally(() => {if(groupMetaPending.get(groupJid)===request)groupMetaPending.delete(groupJid);});
   groupMetaPending.set(groupJid, request);
   return request;
 }
@@ -389,7 +390,8 @@ export async function enforceManualWarning(sock: WASocket, group: string, actor:
 
 async function refreshGroupsList(sock: WASocket): Promise<BaileysGroupSummary[]> {
   try {
-    const all = await sock.groupFetchAllParticipating();
+    const all = await withDeadline(() => sock.groupFetchAllParticipating(), 15000, 'Group list');
+    if (activeSock !== sock) return cachedGroups;
     for (const meta of Object.values(all)) cacheMetadata(meta.id, meta);
     const myNumber = sock.user?.id ? normalizeJidToNumber(sock.user.id) : '';
     const summaries: BaileysGroupSummary[] = Object.values(all).map((g) => {
@@ -802,7 +804,7 @@ async function handleBaileysGroupCommandSideEffects(
     // Always use fresh metadata so new members are included and a stale cache never empties the list.
     let members = participants;
     try {
-      const fresh = await sock.groupMetadata(remoteJid);
+      const fresh = await withDeadline(() => sock.groupMetadata(remoteJid), 8000, 'Group members');
       groupMetadataCache.set(remoteJid, { meta: fresh, fetchedAt: Date.now() });
       members = fresh.participants;
     } catch {
@@ -924,6 +926,7 @@ async function startSocket(): Promise<WASocket> {
     },
     browser: Browsers.ubuntu('Chrome'),
     markOnlineOnConnect: true,
+    defaultQueryTimeoutMs: 15000,
     generateHighQualityLinkPreview: false,
     cachedGroupMetadata: async jid => groupMetadataCache.get(jid)?.meta,
   });
@@ -1020,6 +1023,8 @@ async function startSocket(): Promise<WASocket> {
 
     await Promise.all(upsert.messages.map(async msg => {
       let playKeys: string[] = [];
+      let stage = 'receive';
+      let watchdog: ReturnType<typeof setTimeout> | undefined;
       const started=performance.now();let metaMs=0,engineMs=0,sendMs=0;let measuredCommand=false;
       try {
         if (!msg.message) return;
@@ -1038,6 +1043,7 @@ async function startSocket(): Promise<WASocket> {
 
         const isCommand = rawText.startsWith(prefix);
         measuredCommand=isCommand;
+        if (isCommand) watchdog = setTimeout(() => console.warn(`[Baileys] Slow command: stage=${stage}, elapsed=30000ms`), 30000);
         if (msg.key.fromMe && !isCommand) return;
         const taggedOrReplied = isBotTaggedOrReplied(sock, msg, rawText);
         const respondNormally = isCommand || taggedOrReplied || mentionsName(rawText, botState.config.botName);
@@ -1047,9 +1053,11 @@ async function startSocket(): Promise<WASocket> {
 
         const senderJid = userJid(msg.key.participant) ?? userJid(msg.key.participantAlt) ?? (!isGroup ? userJid(remoteJid) : undefined);
         if (!senderJid) return;
+        stage = 'metadata';
         const metaStart=performance.now();
         const meta = isGroup ? (respondNormally || moderationCheck ? await getGroupMeta(sock, remoteJid) : groupMetadataCache.get(remoteJid)?.meta || null) : null;
         metaMs=performance.now()-metaStart;
+        if (activeSock !== sock) return;
         const participants = meta?.participants ?? [];
         const botJids=identityJids(sock.user?.id,sock.user?.lid);
         const senderJids = identityJids(senderJid, isGroup ? msg.key.participantAlt : msg.key.remoteJidAlt, participants);
@@ -1115,6 +1123,7 @@ async function startSocket(): Promise<WASocket> {
           }
         }
 
+        stage = 'group-side-effects';
         const effect: GroupCommandEffect = isGroup
           ? await handleBaileysGroupCommandSideEffects(sock, remoteJid, msg, text, senderRole, meta)
           : {};
@@ -1177,6 +1186,7 @@ async function startSocket(): Promise<WASocket> {
           if(lastPlay.size>5000)for(const [id,t] of lastPlay)if(now-t>=30_000)lastPlay.delete(id);
           playKeys = keys; keys.forEach(id=>{activePlayUsers.add(id);lastPlay.set(id,now);});
         }
+        stage = 'engine';
         const engineStart=performance.now();
         const reply = await handleIncomingMessage(incoming);
         engineMs=performance.now()-engineStart;
@@ -1216,6 +1226,7 @@ async function startSocket(): Promise<WASocket> {
           const key = aiReplyThreads.get(incoming);
           if (key) linkReply(incoming, incoming.senderId, key, id);
         });
+        stage = 'delivery';
         const sendStart=performance.now();
         if (rapidGame && isGroup) {
           const arm = deferGameClock(remoteJid, kind, beforeClock);
@@ -1225,7 +1236,7 @@ async function startSocket(): Promise<WASocket> {
       } catch (err) {
         lastError = err instanceof Error ? err.message : 'Message handler error';
         console.error('[Baileys] incoming message error:', err);
-      } finally { playKeys.forEach(id=>activePlayUsers.delete(id)); if(measuredCommand&&process.env.PIECK_LATENCY_LOG==='on')console.info(`[Latency] total=${Math.round(performance.now()-started)}ms metadata=${Math.round(metaMs)}ms engine=${Math.round(engineMs)}ms delivery=${Math.round(sendMs)}ms`); }
+      } finally { if (watchdog) clearTimeout(watchdog); playKeys.forEach(id=>activePlayUsers.delete(id)); if(measuredCommand&&process.env.PIECK_LATENCY_LOG==='on')console.info(`[Latency] total=${Math.round(performance.now()-started)}ms metadata=${Math.round(metaMs)}ms engine=${Math.round(engineMs)}ms delivery=${Math.round(sendMs)}ms`); }
     }));
   });
 
