@@ -1,0 +1,1 @@
+Admin-only .d / .delete, .warn, .unwarn, .warnings and .resetwarn. Five warnings trigger removal if Pieck can verify membership and has admin rights. Automatic link/spam violations are counted only when enabled. One warning per spam burst; staff protected. No arbitrary natural-language rule detection. Existing social/voice files included. Live WhatsApp testing required.

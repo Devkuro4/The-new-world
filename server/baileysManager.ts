@@ -9,7 +9,7 @@ import { PLAY_LIMIT } from './apifyAudio.ts';
 import { broadcastHiddenAnnouncement, hiddenAnnouncementText } from './hiddenAnnouncement.ts';
 const activePlayUsers = new Set<string>();
 const lastPlay = new Map<string,number>();
-import { applyTextUi, compactBotSpacing } from './textUi.ts';
+import { applyTextUi, compactBotSpacing, verticalMenu } from './textUi.ts';
 import { groupOf } from './community.ts';
 import { isPartyKind } from './partyGames.ts';
 import { loadCardArtwork } from './cardBattleArtwork.ts';
@@ -393,28 +393,28 @@ async function refreshGroupMeta(sock:WASocket,groupJid:string):Promise<GroupMeta
 
 // Opt-in enforcement only for explicit staff warnings; refresh roles before removing anyone.
 const warningRemovals = new Set<string>();
-export async function enforceManualWarning(sock: WASocket, group: string, actor: string, target: string, targetJid: string | null | undefined): Promise<string> {
+export async function enforceManualWarning(sock: WASocket, group: string, actor: string | null, target: string, targetJid: string | null | undefined): Promise<string> {
   const settings=groupSettingsFor(group), g=groupOf(botState.community,group);
-  if(!settings.autoWarnKick || (g.warnings[target]||0)<3 || !targetJid) return '';
+  if((g.warnings[target]||0)<5 || !targetJid) return '';
   const key=`${group}:${target}`;
   if(warningRemovals.has(key))return '';
   warningRemovals.add(key);
   try {
-    const meta=await sock.groupMetadata(group); cacheMetadata(group,meta);
+    const meta=await withDeadline(()=>sock.groupMetadata(group),8000,'Warning membership'); if(activeSock!==sock)return '⚠️ Socket changed; warnings retained.'; cacheMetadata(group,meta);
     const ids=(m:GroupMetadata['participants'][number])=>accountIds(identityJids(m.id,undefined,[m]),botState.config.ownerNumber||'');
     const victim=meta.participants.find(m=>identityJids(m.id,undefined,[m]).includes(userJid(targetJid)||'') && ids(m).includes(target));
     const sender=meta.participants.find(m=>ids(m).includes(actor));
     const botIds=identityJids(sock.user?.id,sock.user?.lid,meta.participants);
     const me=meta.participants.find(m=>identityJids(m.id,undefined,[m]).some(j=>botIds.includes(j)));
     const isAdmin=(m:typeof victim)=>m?.admin==='admin'||m?.admin==='superadmin';
-    if(!victim||!sender||(!isAdmin(sender)&&actor!=='owner-kuro'&&!identityJids(sender.id,undefined,[sender]).some(j=>j.endsWith('@s.whatsapp.net')&&settings.moderatorNumbers.includes(j.split('@')[0]))))return '⚠️ Removal skipped: current membership or staff permissions could not be verified.';
+    if(!victim||(actor!==null&&actor!=='owner-kuro'&&(!sender||!isAdmin(sender))))return '⚠️ Removal skipped: current membership or staff permissions could not be verified.';
     if(isAdmin(victim)||ids(victim).includes('owner-kuro')||victim===me||identityJids(victim.id,undefined,[victim]).some(j=>j.endsWith('@s.whatsapp.net')&&settings.moderatorNumbers.includes(j.split('@')[0])))return '🛡️ Protected staff member — removal skipped.';
     if(!isAdmin(me))return '⚠️ Pieck must be a group admin to remove members.';
-    if(!settings.autoWarnKick||(g.warnings[target]||0)<3)return '';
+    if((g.warnings[target]||0)<5)return '';
     const result=await sock.groupParticipantsUpdate(group,[victim.id],'remove');
     if(!Array.isArray(result)||!result.length||result.some(r=>String(r.status)!=='200'))return '⚠️ WhatsApp did not confirm removal; warnings retained.';
-    delete g.warnings[target];g.logs.unshift(`${new Date().toISOString().slice(0,16)} removed ${target} after 3 staff warnings`);g.logs.splice(100);persistState();groupMetadataCache.delete(group);
-    return '✅ Member removed after three staff warnings.';
+    delete g.warnings[target];g.logs.unshift(`${new Date().toISOString().slice(0,16)} removed ${target} after 5 warnings`);g.logs.splice(100);persistState();groupMetadataCache.delete(group);
+    return '✅ Member removed after five warnings.';
   } catch {return '⚠️ Removal failed; warnings retained for admin review.';} finally {warningRemovals.delete(key);}
 }
 
@@ -672,6 +672,7 @@ export async function sendBotReply(
       (thumbsEnabled || reply.handler === 'Preview Test') &&
       !imageSent &&
       !hasExplicitImage &&
+      reply.handler !== 'Menu' &&
       Boolean(reply.thumbnail) &&
       reply.thumbnail?.category !== 'Games' &&
       reply.status !== 'blocked' &&
@@ -1221,24 +1222,36 @@ async function startSocket(): Promise<WASocket> {
           senderRole = 'moderator';
         }
 
+        // Apply detectable violations once per message, before game/voice routing.
+        if (isGroup && !msg.key.fromMe && senderRole === 'everyone') {
+          const gs = groupSettingsFor(remoteJid);
+          const key = `${remoteJid}:${senderId}`;
+          const now = Date.now();
+          const times = (recentMessages.get(key) || []).filter(t => now-t < 10000);
+          times.push(now); recentMessages.set(key,times);
+          if (recentMessages.size > 2000) for (const [id,values] of recentMessages) if (!values.some(t=>now-t<10000)) recentMessages.delete(id);
+          const spam = gs.antism && times.length > 8;
+          const reason = moderationCheck ? 'Prohibited link' : spam && times.length === 9 ? 'Excessive spam' : '';
+          if (reason) {
+            // Never automatically sanction an unverified member or staff.
+            const verified = await getGroupMeta(sock,remoteJid);
+            if (!verified || activeSock!==sock) return;
+            const row=verified.participants.find(m=>identityJids(m.id,undefined,[m]).some(j=>senderJids.includes(j)));
+            if (!row || row.admin || senderIds.includes('owner-kuro') || identityJids(row.id,undefined,[row]).some(j=>j.endsWith('@s.whatsapp.net')&&gs.moderatorNumbers.includes(j.split('@')[0]))) return;
+            const g=groupOf(botState.community,remoteJid);
+            const count=g.warnings[senderId]=(g.warnings[senderId]||0)+1;
+            g.logs.unshift(`${new Date().toISOString().slice(0,16)} automatic warning ${senderId}: ${reason}`);g.logs.splice(100);persistState();
+            const note=await enforceManualWarning(sock,remoteJid,null,senderId,senderJid);
+            await sendBotReply(sock,remoteJid,msg,{text:`⚠️ *MEMBER WARNING*\nMember: @${senderNumber}\nReason: ${reason}\nWarnings: ${count}/5\n${note || `${Math.max(0,5-count)} remaining before removal.`}`,handler:'Moderation'},[senderJid]);
+            return;
+          }
+          if(spam)return;
+        }
+
         const gameCommand = isCommand ? findCommand(text.slice(prefix.length).trim().split(/\s+/)[0])?.name : undefined;
         const isGameGuide = isCommand && text.slice(prefix.length).trim().split(/\s+/).slice(1).join(' ').toLowerCase() === 'info';
         const rapidGame = !isGameGuide && (gameCommand === 'hotpotato' || gameCommand === 'mafia' || isPartyKind(gameCommand));
         if (isGroup && gameCommand && isSocialCommand(gameCommand) && socialSpam(`${remoteJid}:${senderId}`)) return;
-        if (isGroup && senderRole === 'everyone' && groupSettingsFor(remoteJid).antism && !rapidGame && !(gameCommand && isSocialCommand(gameCommand))) {
-          const now = Date.now();
-          const key = `${remoteJid}:${senderIds[0]}`;
-          const times = (recentMessages.get(key) || []).filter((time) => now - time < 10_000);
-          times.push(now);
-          recentMessages.set(key, times);
-          if (times.length > 6) {
-            await sendBotReply(sock, remoteJid, msg, {
-              text: `Slow down, @${senderNumber}. Anti-spam is active.`,
-              handler: 'Anti-Spam',
-            }, [senderJid]);
-            return;
-          }
-        }
 
         if (!respondNormally && !(moderationCheck && senderRole === 'everyone')) return;
 
@@ -1249,7 +1262,10 @@ async function startSocket(): Promise<WASocket> {
           if (!findCommand(voiceToken)?.enabled || (!groupSettingsFor(remoteJid).isOpen && senderRole === 'everyone')) return;
           if (voiceToken === 'voices') {
             const current = currentEdgeVoice(botState.config.edgeVoice);
-            await say('🎙️ *PIECK VOICES*\n\nCurrent: '+current+'\n\n'+EDGE_VOICES.map((v,i)=>`${i+1}. ${v}${v===current?' ✓':''}`).join('\n')+'\n\nOwner: '+prefix+'setvoice <number/name>\n'+prefix+'setvoice default — reset\n'+prefix+'vn <text> — test voice'); return;
+            await sendBotReply(sock,remoteJid,msg,{handler:'Menu',text:verticalMenu('PIECK VOICES',[
+              {heading:'Available voices',rows:EDGE_VOICES.map((v,i)=>`${i+1}. ${v}${v===current?' ✓':''}`)},
+              {heading:'Owner controls',rows:[`${prefix}setvoice <number/name>`,`${prefix}setvoice default`,`${prefix}vn <text> — test voice`]}
+            ],'Current: '+current)}); return;
           }
           if (voiceToken === 'setvoice') {
             const choice = voiceSelection(senderRole, arg);
@@ -1308,6 +1324,7 @@ async function startSocket(): Promise<WASocket> {
           return;
         }
 
+        if (isGroup && gameCommand==='delete' && ['owner','admin'].includes(senderRole) && findCommand('delete')?.enabled) return;
         const cmdToken = isCommand ? text.slice(prefix.length).trim().split(/\s+/)[0]?.toLowerCase() : '';
         const mediaBuffer =
           cmdToken === 'setpp' ||

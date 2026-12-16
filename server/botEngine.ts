@@ -45,7 +45,7 @@ import {
 } from '../src/shared/botSchema.ts';
 import { askGroqText, hasGroqKey, GROQ_MODEL, type GroqChatMessage } from './groqClient.ts';
 import { applyTextUi, buildMenuUi, formatDesignERail, compactBotSpacing } from './textUi.ts';
-import { ASSET_DIR, getCommandPreviewPath, getThumbImageUrl, MENU_IMAGE_URL, resolveThumbKey } from './assets.ts';
+import { ASSET_DIR, getCommandPreviewPath, getThumbImageUrl, resolveThumbKey } from './assets.ts';
 import {
   deletePlayerAvatar,
   deletePlayerCover,
@@ -1623,7 +1623,7 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
       g.warnings[player.id]=(g.warnings[player.id]||0)+1;
       persistState();
       reply = {
-        text: `⚠️ *Antilink Triggered*\n@${player.name}, external links are blocked in *${groupSettingsFor(params.groupId).groupName}*.\nWarnings: ${g.warnings[player.id]}/3`,
+        text: `⚠️ *Antilink Triggered*\n@${player.name}, external links are blocked in *${groupSettingsFor(params.groupId).groupName}*.\nWarnings: ${g.warnings[player.id]}/5`,
         handler: 'Antilink Guard',
         status: 'blocked',
       };
@@ -1760,8 +1760,8 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
     if (cmdDef.name==='warnpolicy') {
       if (!params.groupId || !['admin','owner'].includes(params.senderRole)) return {text:'Group admins only.',handler:'Admin',status:'error'};
       const settings=groupSettingsFor(params.groupId);
-      if (['on','off'].includes(argStr.toLowerCase())) {settings.autoWarnKick=argStr.toLowerCase()==='on';persistState();}
-      return {text:`Manual warning removal: ${settings.autoWarnKick?'ON':'OFF'} (3 warnings). Use ${prefix}warnpolicy on/off.`,handler:'Admin'};
+      settings.autoWarnKick=true;persistState();
+      return {text:`Automatic removal: ON (5 warnings).`,handler:'Admin'};
     }
     if (COMMUNITY_COMMANDS.includes(cmdDef.name) || cmdDef.name==='gs' && argStr==='activity') {
       const targetId=params.targetAccountIds?.find(id=>Object.hasOwn(botState.players,id))??params.targetAccountIds?.[0];
@@ -1803,7 +1803,7 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
         for (const event of visual.events || []) if (event.winner) event.winner = labelFn(event.winner);
         return cardBattleRenderer.renderBattle(visual, { effectsEnabled: Boolean(draft.settings?.effectsEnabled) });
       };
-      reply = { text: result.text, mentions: result.mentions, handler: 'Card Battle' };
+      reply = { text: result.text, mentions: result.mentions, handler: ['help','more'].includes(subcommand) ? 'Menu' : 'Card Battle' };
       try {
         if (result.battle) {
           reply.imageBuffer = await renderBattleVisual(result.battle);
@@ -1871,7 +1871,7 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
       ...reply,
       text: (reply.handler.startsWith('Groq AI') || reply.handler === 'Menu') ? finalText : compactBotSpacing(finalText),
       imageCaption: finalCaption === undefined || reply.handler === 'Menu' ? finalCaption : compactBotSpacing(finalCaption),
-      thumbnail: cmdDef.category === 'Games' ? undefined : reply.thumbnail || buildCommandThumbnail(cmdDef, prefix),
+      thumbnail: reply.handler === 'Menu' || cmdDef.category === 'Games' ? undefined : reply.thumbnail || buildCommandThumbnail(cmdDef, prefix),
     };
     recordLog(params, input, reply, Date.now() - started);
     persistState();
@@ -2111,9 +2111,6 @@ async function executeBuiltInCommand(
     const menu = buildMenu(argStr);
     return {
       text: menu.body,
-      imageUrl: MENU_IMAGE_URL,
-      imageCaption: menu.body,
-      hideText: true,
       handler: 'Menu',
     };
   }

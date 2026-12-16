@@ -1,0 +1,1 @@
+Single-column menus for main/category help, social, voice and card battle help/controls. Main menus are plain text to avoid caption truncation; long menus retain the existing safe line-based splitting. No command or permission changes. Cumulative changed files, extract into repo root.

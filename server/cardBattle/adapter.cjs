@@ -114,15 +114,15 @@ function run(state,ctx,command,args){
   switch(command){
   case 'help':return reply([
     '*CARD BATTLE*',`${list().length} cards · ${info().credits} Credits`,'',
-    '*Collection*',`${ctx.prefix}starter — Starter cards`,`${ctx.prefix}deck [page|search] · ${ctx.prefix}catalog [page|search]`,`${ctx.prefix}ss <series> · ${ctx.prefix}ci <name> [tier]`,`${ctx.prefix}card <number> · ${ctx.prefix}battledeck`,`${ctx.prefix}battledeck add|remove|replace|auto`,'',
-    '*Battle*',`${ctx.prefix}wild — Spawn a Wild Card`,`${ctx.prefix}claim · ${ctx.prefix}pvp @user · ${ctx.prefix}tower start`,'',
-    '*Resources*',`${ctx.prefix}cardshop · ${ctx.prefix}bag · ${ctx.prefix}exped`,`${pre}more — Controls and settings`
-  ].join('\n'));
+    '*Collection*',`${ctx.prefix}starter — Starter cards`,`${ctx.prefix}deck [page|search]`,`${ctx.prefix}catalog [page|search]`,`${ctx.prefix}ss <series>`,`${ctx.prefix}ci <name> [tier]`,`${ctx.prefix}card <number>`,`${ctx.prefix}battledeck`,`${ctx.prefix}battledeck add|remove|replace|auto`,'',
+    '*Battle*',`${ctx.prefix}wild — Spawn a Wild Card`,`${ctx.prefix}claim`,`${ctx.prefix}pvp @user`,`${ctx.prefix}tower start`,'',
+    '*Resources*',`${ctx.prefix}cardshop`,`${ctx.prefix}bag`,`${ctx.prefix}exped`,`${pre}more — Controls and settings`
+  ].map(line=>line ? '▎ '+line : '▎').join('\n'));
   case 'more':return reply([
-    '*CARD BATTLE CONTROLS*',`${ctx.prefix}move <n> · ${ctx.prefix}switch · ${ctx.prefix}forfeit · ${ctx.prefix}heal`,
-    `${pre}buy <n> · ${ctx.prefix}openpack · ${ctx.prefix}openspack · ${pre}use <item>`,
-    `${ctx.prefix}learn · ${ctx.prefix}cmi · ${ctx.prefix}merge <a> <b> <c>`,`${ctx.prefix}effects on|off`
-  ].join('\n'));
+    '*CARD BATTLE CONTROLS*',`${ctx.prefix}move <n>`,`${ctx.prefix}switch`,`${ctx.prefix}forfeit`,`${ctx.prefix}heal`,
+    `${pre}buy <n>`,`${ctx.prefix}openpack`,`${ctx.prefix}openspack`,`${pre}use <item>`,
+    `${ctx.prefix}learn`,`${ctx.prefix}cmi`,`${ctx.prefix}merge <a> <b> <c>`,`${ctx.prefix}effects on|off`
+  ].map(line=>line ? '▎ '+line : '▎').join('\n'));
   case 'start':{
     const prior=info();
     if(prior.receipts['starter-v1']||prior.receipts['starter-v2'])return reply(`Your account is ready. Use ${ctx.prefix}cards`);

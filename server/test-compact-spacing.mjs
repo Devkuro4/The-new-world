@@ -7,6 +7,6 @@ assert.equal(compactBotSpacing('```\na\n\nb\n```'),'```\na\n\nb\n```');
 assert.equal(compactBotSpacing(compactBotSpacing(input)),compactBotSpacing(input));
 assert.ok(!formatDesignERail({title:'Balance',rows:[{label:'Wallet',value:'100'},{label:'Bank',value:'200'}],footer:'.bank'}).includes('\n\n'));
 const menu=buildMenuUi({title:'Commands',botName:'Pieck',prefix:'.',groups:[{category:'General',commands:['p','menu']},{category:'Economy',commands:['balance','daily']}],example:''});
-assert.ok(menu.body.includes('*⚙ GENERAL*\n.p\n.menu'));
+assert.ok(menu.body.includes('▎ *⚙ GENERAL*\n▎ .p\n▎ .menu'));
 assert.equal(menu.caption,menu.body);
 console.log('Compact spacing tests passed');

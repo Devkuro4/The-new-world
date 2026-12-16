@@ -80,6 +80,19 @@ export function formatDesignERail(opts: {
 
 // ───────────── Menu ─────────────
 
+export function verticalMenu(title: string, sections: Array<{heading?: string; rows: string[]}>, subtitle?: string): string {
+  const lines = [`▎ ✦ ${stripMarkup(title).toUpperCase()} ✦`, '▎ ─────────────'];
+  if (subtitle) lines.push(`▎ ${stripMarkup(subtitle)}`);
+  for (const section of sections) {
+    lines.push('▎');
+    if (section.heading) lines.push(`▎ *${stripMarkup(section.heading).toUpperCase()}*`);
+    for (const row of section.rows) for (const line of row.split('\n')) lines.push(line ? `▎ ${line}` : '▎');
+  }
+  lines.push('▎ ─────────────');
+  return lines.join('\n');
+}
+
+
 const MENU_BOX_BOTTOM = '┗━━━━━━━━━━━━━━';
 
 function formatMenuCategorySlug(category: string): string {
@@ -101,23 +114,16 @@ export function buildMenuUi(opts: {
   activeNotice?: { title: string; message: string };
   example: string;
 }): { caption: string; body: string } {
-  const header = [`*「 ✦ ${opts.botName.toUpperCase()} MENU ✦ 」*`, opts.title];
   const groups = opts.activeCategory
     ? opts.groups.filter(g => g.category.toLowerCase() === opts.activeCategory?.toLowerCase())
     : opts.groups;
-  const lines = [...header];
-  if (opts.activeNotice) {
-    lines.push('', '─────────────', `*${opts.activeNotice.title.toUpperCase()}*`, opts.activeNotice.message);
-  } else {
-    for (const group of groups) {
-      if (!group.commands.length && !group.underDevelopment) continue;
-      const heading = `${CATEGORY_ICONS[group.category] || '•'} ${group.category.toUpperCase()}`;
-      lines.push('', '─────────────', `*${heading}*`, ...group.commands.map(cmd => `${opts.prefix}${cmd}`));
-      if (!group.commands.length) lines.push('Under development');
-    }
-  }
-  lines.push('─────────────');
-  const body = lines.join('\n');
+  const sections = opts.activeNotice
+    ? [{heading: opts.activeNotice.title, rows: [opts.activeNotice.message]}]
+    : groups.filter(g => g.commands.length || g.underDevelopment).map(g => ({
+      heading: `${CATEGORY_ICONS[g.category] || '•'} ${g.category.toUpperCase()}`,
+      rows: g.commands.length ? g.commands.map(cmd => `${opts.prefix}${cmd}`) : ['Under development'],
+    }));
+  const body = verticalMenu(`${opts.botName.toUpperCase()} MENU`, sections, opts.title);
   return { caption: body, body };
 }
 
