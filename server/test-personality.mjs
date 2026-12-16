@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import { conversationPolicy } from './pieckPersonality.ts';
+import { readFileSync } from 'node:fs';
+const text = conversationPolicy();
+const voice = conversationPolicy('voice');
+for (const phrase of ['Master Kaneki','Nigerian English','drop the sarcasm','professional','Never invent shared history','AI bot']) assert.ok(text.includes(phrase), phrase);
+assert.ok(voice.startsWith(text.split('\nTEXT CHAT:')[0]));
+assert.ok(voice.includes('at most 12 words'));
+const engine=readFileSync(new URL('./botEngine.ts',import.meta.url),'utf8');
+const wa=readFileSync(new URL('./baileysManager.ts',import.meta.url),'utf8');
+assert.ok(engine.includes('${conversationPolicy()}'));
+assert.ok(wa.includes("askGroqText(question,conversationPolicy('voice'))"));
+assert.ok(wa.includes("voiceToken !== 'vn'"));
+console.log('PASS: shared personality policy and integration anchors');

@@ -1,0 +1,6 @@
+PIECK PERSONALITY 2.0
+Cumulative changed files based on Pieck-Vertical-Menus-Update.zip.
+New shared personality policy for normal Groq chat, conversational AI commands and spoken AI answers. Existing per-speaker history and relevant-memory retrieval are reused. Non-conversational tasks, explicit .vn reading, game UI and moderation remain separate. Existing voice limits remain unchanged.
+No new API keys or Render settings needed. Extract into repo root, overwrite, test, commit, push and redeploy.
+Test: node --experimental-strip-types server/test-personality.mjs
+Personality policy/route checks, command recovery, social and voice standalone tests passed; modified TypeScript syntax checks passed. Live Groq output quality, full typechecking and WhatsApp integration are not verified. This is prompt-based style adaptation, not a new trained model or additional group surveillance.

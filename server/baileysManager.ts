@@ -1,3 +1,4 @@
+import { conversationPolicy } from './pieckPersonality.ts';
 import { synthesizeVoice, reserveVoice, voiceEnabled, speechText, transcribeVoice, EDGE_VOICES, currentEdgeVoice, voiceSelection } from './pieckVoice.ts';
 import { socialCommand, submitConfession, socialNumberCommand, isSocialCommand } from './socialGames.ts';
 import { askGroqText, hasGroqKey } from './groqClient.ts';
@@ -1297,7 +1298,7 @@ async function startSocket(): Promise<WASocket> {
               countTraffic('other',bytes.length+1024);
               question=await transcribeVoice(bytes);
             }
-            if (voiceToken !== 'vn') spoken=await askGroqText(question,'You are Pieck, a relaxed, playful group member. Speak like a natural casual voice note, with contractions and conversational rhythm. Answer in plain text in at most 12 words. No headings, emojis, forced filler, harassment, threats or private information.');
+            if (voiceToken !== 'vn') spoken=await askGroqText(question,conversationPolicy('voice'));
             if (!voiceEnabled() || !canUpload('audio') || !reserveVoice(senderId, Date.now(), remoteJid, senderRole === 'owner')) { await say(spoken); return; }
             await sendPieckVoice(sock, remoteJid, spoken, msg);
           } catch { await say('🎙️ Voice unavailable.\n\n'+(spoken.slice(0,500)||'I could not process that request. Try again shortly.')); }
