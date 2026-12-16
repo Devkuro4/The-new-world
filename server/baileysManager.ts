@@ -61,7 +61,26 @@ const DATA_DIR = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
   : path.resolve(process.cwd(), 'data');
 const AUTH_DIR = path.join(DATA_DIR, 'baileys_auth');
-const logger = pino({ level: 'silent' });
+const logger = pino({ level: process.env.PIECK_WA_DEBUG === 'on' ? 'debug' : 'silent' });
+// Logs contain event counts and stages, never message bodies or member IDs.
+let socketOpenedAt = 0;
+let lastExternalUpsertAt = 0;
+let sendsSinceExternalUpsert = 0;
+let lastReceiveRecoveryAt = 0;
+let lastReceiveLogAt = 0;
+let suppressedReceiveLogs = 0;
+function receiveLog(message: string, important = false): void {
+  const now = Date.now();
+  if (!important && now - lastReceiveLogAt < 5000) { suppressedReceiveLogs++; return; }
+  console.info(`[WA receive] ${message} (suppressed=${suppressedReceiveLogs})`);
+  lastReceiveLogAt = now;
+  suppressedReceiveLogs = 0;
+}
+function isFreshAppend(timestamp: unknown, now: number, opened: number): boolean {
+  const seconds = Number(timestamp);
+  const ms = seconds * 1000;
+  return opened > 0 && Number.isFinite(ms) && ms >= opened && ms >= now - 30000 && ms <= now + 5000;
+}
 
 let activeSock: WASocket | null = null;
 let status: BaileysConnectionStatus = 'disconnected';
@@ -456,7 +475,9 @@ function installBandwidthGuard(sock:WASocket){
       // All ordinary bot media paths pass buffers. Unknown lengths are blocked to avoid an unbounded upload.
       if(Buffer.isBuffer(value)){if(!reserveUpload(bucket,value.length))throw new Error('Monthly media bandwidth protection is active.');}else if(bandwidthGuardEnabled()){throw new Error('Unknown media size under bandwidth protection.');}
     }else{countTraffic('other',Math.min(64_000,Buffer.byteLength(JSON.stringify(content)))+512);}
-    return original(jid,content,options);
+    const sent = await original(jid,content,options);
+    if (activeSock === sock && status === 'connected' && jid.endsWith('@g.us') && sent?.key?.id) sendsSinceExternalUpsert++;
+    return sent;
   }) as WASocket['sendMessage'];
 }
 
@@ -903,6 +924,24 @@ function scheduleReconnect(): void {
   }, delay);
 }
 
+// Do not restart merely because a group is quiet. Require successful outgoing
+// traffic and prolonged absence of incoming events; rate-limit the precautionary
+// reconnect. Standby, logout, and explicit disconnect remain authoritative.
+const receiveWatchdog = setInterval(() => {
+  const sock = activeSock;
+  const now = Date.now();
+  if (!sock || manualDisconnect || status !== 'connected' || !hasSavedCreds()) return;
+  if (process.env.PIECK_RX_RECOVERY === 'off') return;
+  if (!socketOpenedAt || now - Math.max(socketOpenedAt, lastExternalUpsertAt) < 20 * 60_000 || sendsSinceExternalUpsert < 2 || now - lastReceiveRecoveryAt < 30 * 60_000) return;
+  lastReceiveRecoveryAt = now;
+  console.warn('[WA recovery] No external upserts for 20 minutes despite successful sends; reconnecting without logout (may be an idle group).');
+  activeSock = null;
+  status = 'connecting';
+  try { sock.end(undefined); } catch (error) { console.warn('[WA recovery] Socket close failed', error); }
+  scheduleReconnect();
+}, 60_000);
+receiveWatchdog.unref();
+
 async function startSocket(): Promise<WASocket> {
   clearReconnectTimer();
   manualDisconnect = false;
@@ -916,6 +955,7 @@ async function startSocket(): Promise<WASocket> {
   const { state, saveCreds } = await (cloudEnabled ? useCloudAuthState() : useMultiFileAuthState(AUTH_DIR));
   const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: [2, 3000, 1015901307] as [number, number, number] }));
 
+  if (manualDisconnect) throw new Error('WhatsApp startup cancelled');
   const sock = makeWASocket({
     version,
     logger,
@@ -926,6 +966,8 @@ async function startSocket(): Promise<WASocket> {
     },
     browser: Browsers.ubuntu('Chrome'),
     markOnlineOnConnect: true,
+    syncFullHistory: false,
+    keepAliveIntervalMs: 20000,
     defaultQueryTimeoutMs: 15000,
     generateHighQualityLinkPreview: false,
     cachedGroupMetadata: async jid => groupMetadataCache.get(jid)?.meta,
@@ -943,6 +985,10 @@ async function startSocket(): Promise<WASocket> {
 
     if (connection === 'open') {
       status = 'connected';
+      socketOpenedAt = Date.now();
+      lastExternalUpsertAt = socketOpenedAt;
+      sendsSinceExternalUpsert = 0;
+      console.info('[WA receive] Socket connected; listening for messages.upsert');
       reconnectAttempts = 0;
       pairingCode = null;
       lastError = null;
@@ -956,6 +1002,7 @@ async function startSocket(): Promise<WASocket> {
     if (connection === 'close') {
       const statusCode = (lastDisconnect?.error as { output?: { statusCode?: number } })?.output?.statusCode;
       const isLoggedOut = statusCode === DisconnectReason.loggedOut;
+      console.warn(`[WA connection] closed; code=${statusCode ?? 'unknown'}`);
 
       if (manualDisconnect) {
         status = 'disconnected';
@@ -964,6 +1011,7 @@ async function startSocket(): Promise<WASocket> {
       }
 
       if (isLoggedOut) {
+        activeSock = null;
         status = 'disconnected';
         connectedUser = null;
         pairingCode = null;
@@ -1017,29 +1065,37 @@ async function startSocket(): Promise<WASocket> {
     }
   });
 
-  sock.ev.on('messages.upsert', async (upsert) => {
-    if (activeSock !== sock || upsert.type !== 'notify') return;
+  sock.ev.on('messages.upsert', (upsert) => {
+    if (activeSock !== sock) return;
+    const external = upsert.messages.filter(msg => !msg.key.fromMe && msg.key.remoteJid?.endsWith('@g.us') && msg.message && (upsert.type === 'notify' || isFreshAppend(msg.messageTimestamp, Date.now(), socketOpenedAt)));
+    if (external.length) { lastExternalUpsertAt = Date.now(); sendsSinceExternalUpsert = 0; }
+    receiveLog(`upsert type=${upsert.type} count=${upsert.messages.length} externalGroup=${external.length}`);
+    if (upsert.type !== 'notify' && upsert.type !== 'append') return;
     const prefix = botState.config.prefix || '.';
 
-    await Promise.all(upsert.messages.map(async msg => {
+    void Promise.all(upsert.messages.map(async msg => {
       let playKeys: string[] = [];
       let stage = 'receive';
       let watchdog: ReturnType<typeof setTimeout> | undefined;
       const started=performance.now();let metaMs=0,engineMs=0,sendMs=0;let measuredCommand=false;
       try {
-        if (!msg.message) return;
+        if (!msg.message) { receiveLog('ignored: empty message'); return; }
         if (msg.key.id && sentMessageIds.has(msg.key.id)) return;
 
         const remoteJid = msg.key.remoteJid || '';
         if (!remoteJid || remoteJid === 'status@broadcast' || remoteJid.endsWith('@newsletter')) return;
-        if(msg.key.id){const key=remoteJid+':'+msg.key.id;if(observedMessageIds.has(key))return;observedMessageIds.add(key);if(observedMessageIds.size>20000)observedMessageIds.delete(observedMessageIds.values().next().value!);}
 
         const rawText = extractMessageText(msg);
+        // Some linked-device live messages arrive as append. Never replay history,
+        // own messages, DMs, or passive XP from append events.
+        if (upsert.type === 'append' && (status !== 'connected' || msg.key.fromMe || !remoteJid.endsWith('@g.us') || !rawText.startsWith(prefix) || !isFreshAppend(msg.messageTimestamp, Date.now(), socketOpenedAt))) {
+          receiveLog('ignored: historical or non-command append'); return;
+        }
         const inner=unwrapMessage(msg.message);
         if (!rawText && !(inner?.imageMessage||inner?.videoMessage||inner?.audioMessage||inner?.documentMessage||inner?.stickerMessage)) return;
         const isGroup = remoteJid.endsWith('@g.us');
         const isMafiaDm = !isGroup && rawText.toLowerCase().startsWith(`${prefix}mafia`);
-        if (!isGroup && !isMafiaDm) return;
+        if (!isGroup && !isMafiaDm) { receiveLog('ignored: direct message'); return; }
 
         const isCommand = rawText.startsWith(prefix);
         measuredCommand=isCommand;
@@ -1051,8 +1107,15 @@ async function startSocket(): Promise<WASocket> {
 
         const text = isCommand ? rawText : stripBotMention(sock, rawText);
 
-        const senderJid = userJid(msg.key.participant) ?? userJid(msg.key.participantAlt) ?? (!isGroup ? userJid(remoteJid) : undefined);
-        if (!senderJid) return;
+        const senderJid = userJid(msg.key.participant) ?? userJid(msg.key.participantAlt) ?? (msg.key.fromMe ? userJid(sock.user?.id) : !isGroup ? userJid(remoteJid) : undefined);
+        if (!senderJid) { receiveLog('ignored: missing sender identity', isCommand); return; }
+        if (msg.key.id) {
+          const key = remoteJid + ':' + msg.key.id;
+          if (observedMessageIds.has(key)) { receiveLog('ignored: duplicate message', isCommand); return; }
+          observedMessageIds.add(key);
+          if (observedMessageIds.size > 20000) observedMessageIds.delete(observedMessageIds.values().next().value!);
+        }
+        if (isCommand) receiveLog(`command accepted; type=${upsert.type}`, true);
         stage = 'metadata';
         const metaStart=performance.now();
         const meta = isGroup ? (respondNormally || moderationCheck ? await getGroupMeta(sock, remoteJid) : groupMetadataCache.get(remoteJid)?.meta || null) : null;
@@ -1233,11 +1296,12 @@ async function startSocket(): Promise<WASocket> {
           await enqueueGameNotice(remoteJid, async () => { try { await deliver(); } finally { arm(); } });
         } else await deliver();
         sendMs=performance.now()-sendStart;
+        if (isCommand) receiveLog('command delivery completed', true);
       } catch (err) {
         lastError = err instanceof Error ? err.message : 'Message handler error';
         console.error('[Baileys] incoming message error:', err);
       } finally { if (watchdog) clearTimeout(watchdog); playKeys.forEach(id=>activePlayUsers.delete(id)); if(measuredCommand&&process.env.PIECK_LATENCY_LOG==='on')console.info(`[Latency] total=${Math.round(performance.now()-started)}ms metadata=${Math.round(metaMs)}ms engine=${Math.round(engineMs)}ms delivery=${Math.round(sendMs)}ms`); }
-    }));
+    })).catch(error => console.error('[WA receive] Batch failed:', error));
   });
 
   return sock;
