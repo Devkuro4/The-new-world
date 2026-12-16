@@ -29,9 +29,23 @@ export function reserveVoice(user: string, now = Date.now(), group = user, isOwn
   for (const [id,times] of groupVoice) if (!times.some(t=>now-t<GROUP_WINDOW)) groupVoice.delete(id);
   return true;
 }
-export async function synthesizeVoice(input: string): Promise<Buffer> {
+export const EDGE_VOICES = ['en-US-AvaNeural','en-US-AriaNeural','en-US-JennyNeural','en-US-EmmaNeural','en-GB-SoniaNeural','en-GB-LibbyNeural','en-KE-AsiliaNeural','en-NG-EzinneNeural'] as const;
+export function resolveVoiceChoice(input: string): string | undefined {
+  const value = input.trim().toLowerCase();
+  if (/^[1-8]$/.test(value)) return EDGE_VOICES[Number(value)-1];
+  return EDGE_VOICES.find(v => v.toLowerCase() === value || v.split('-')[2].replace(/Neural$/, '').toLowerCase() === value);
+}
+export function currentEdgeVoice(selected?: string): string {
+  return (selected && resolveVoiceChoice(selected)) || process.env.PIECK_EDGE_VOICE || 'en-US-AvaNeural';
+}
+export function voiceSelection(role: string, input: string): { allowed: boolean; voice?: string; reset?: boolean } {
+  if (role !== 'owner') return {allowed:false};
+  if (input.trim().toLowerCase() === 'default') return {allowed:true,reset:true};
+  return {allowed:true,voice:resolveVoiceChoice(input)};
+}
+export async function synthesizeVoice(input: string, selected?: string): Promise<Buffer> {
   const text=speechText(input); if (!text) throw Error('No speakable text');
-  const voice=process.env.PIECK_EDGE_VOICE || 'en-US-AvaNeural';
+  const voice=currentEdgeVoice(selected);
   const rate=process.env.PIECK_EDGE_RATE || '-4%';
   const pitch=process.env.PIECK_EDGE_PITCH || '-2Hz';
   const key=createHash('sha256').update(voice+'\0'+rate+'\0'+pitch+'\0'+text).digest('hex');

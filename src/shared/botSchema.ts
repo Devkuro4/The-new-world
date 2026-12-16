@@ -119,6 +119,7 @@ export interface GroupSettings {
 }
 
 export interface BotConfig {
+  edgeVoice?: string;
   botName: string;
   creatorName: string;
   ownerNumber: string;
@@ -302,7 +303,8 @@ export const DEFAULT_COMMANDS: BotCommandDef[] = [
   {name:'vn',category:'Fun',description:'Read text as voice note',usage:'.vn <text>',role:'everyone',enabled:true},
   {name:'askvn',category:'Fun',description:'Ask Pieck for a voice reply',usage:'.askvn <question>',role:'everyone',enabled:true},
   {name:'voicechat',category:'Fun',description:'Ask Pieck using your own quoted voice note',usage:'.voicechat yes (reply to your own VN)',role:'everyone',enabled:true},
-  {name:'voices',category:'Fun',description:'Voice help',usage:'.voices',role:'everyone',enabled:true},
+  {name:'voices',category:'Fun',description:'List available voices',usage:'.voices',role:'everyone',enabled:true},
+  {name:'setvoice',category:'Fun',description:'Change Pieck voice (owner only)',usage:'.setvoice <number/name/default>',role:'owner',enabled:true},
   {name:'voicemode',category:'Fun',description:'Toggle court narration',usage:'.voicemode on/off',role:'admin',enabled:true},
   {name:'guess',aliases:['socialguess'],category:'Fun',description:'Social entertainment: guess',usage:'.guess',role:'everyone',enabled:true},
   {name:'personality',category:'Fun',description:'Social entertainment: personality',usage:'.personality',role:'everyone',enabled:true},

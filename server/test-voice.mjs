@@ -23,3 +23,15 @@ for(let i=0;i<70;i++) if(reserveVoice('owner',80000+i,'hourly-'+i,true)) accepte
 assert.equal(accepted,51);
 assert.equal(reserveVoice('owner',90000,'another-group',true),false);
 console.log('PASS: owner bypasses personal cooldown but not shared limits');
+
+import {resolveVoiceChoice, currentEdgeVoice, voiceSelection, EDGE_VOICES} from './pieckVoice.ts';
+assert.equal(resolveVoiceChoice('1'), EDGE_VOICES[0]);
+assert.equal(resolveVoiceChoice('aria'), 'en-US-AriaNeural');
+assert.equal(resolveVoiceChoice('EN-US-AVANEURAL'), 'en-US-AvaNeural');
+assert.equal(resolveVoiceChoice('999'), undefined);
+assert.equal(voiceSelection('admin','1').allowed,false);
+assert.equal(voiceSelection('everyone','default').allowed,false);
+assert.equal(voiceSelection('owner','2').voice,'en-US-AriaNeural');
+assert.equal(voiceSelection('owner','default').reset,true);
+assert.equal(currentEdgeVoice('en-US-AriaNeural'),'en-US-AriaNeural');
+console.log('PASS: owner-only voice selection, validation and reset');

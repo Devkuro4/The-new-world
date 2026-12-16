@@ -1,4 +1,4 @@
-import { synthesizeVoice, reserveVoice, voiceEnabled, speechText, transcribeVoice } from './pieckVoice.ts';
+import { synthesizeVoice, reserveVoice, voiceEnabled, speechText, transcribeVoice, EDGE_VOICES, currentEdgeVoice, voiceSelection } from './pieckVoice.ts';
 import { socialCommand, submitConfession, socialNumberCommand, isSocialCommand } from './socialGames.ts';
 import { askGroqText, hasGroqKey } from './groqClient.ts';
 import { JpegCache } from './jpegCache.ts';
@@ -541,7 +541,7 @@ async function applyGameGroupMode(sock: WASocket, group: string, mode: 'announce
 }
 async function sendPieckVoice(sock: WASocket, jid: string, text: string, quoted?: WAMessage) {
   if (!voiceEnabled() || !canUpload('audio')) throw Error('Voice disabled or media budget reached');
-  const audio = await synthesizeVoice(text);
+  const audio = await synthesizeVoice(text, botState.config.edgeVoice);
   if (activeSock !== sock) throw Error('Socket changed');
   const sent = await sock.sendMessage(jid, { audio, mimetype: 'audio/ogg; codecs=opus', ptt: true }, { quoted });
   trackSentId(sent?.key?.id);
@@ -1243,11 +1243,23 @@ async function startSocket(): Promise<WASocket> {
         if (!respondNormally && !(moderationCheck && senderRole === 'everyone')) return;
 
         const voiceToken = isCommand ? text.slice(prefix.length).trim().split(/\s+/)[0]?.toLowerCase() : '';
-        if (isGroup && ['vn','askvn','voicechat','voicemode','voices'].includes(voiceToken)) {
+        if (isGroup && ['vn','askvn','voicechat','voicemode','voices','setvoice'].includes(voiceToken)) {
           const arg = text.slice(prefix.length).trim().slice(voiceToken.length).trim();
           const say = (value: string) => sendBotReply(sock, remoteJid, msg, {text:value,handler:'Voice'});
           if (!findCommand(voiceToken)?.enabled || (!groupSettingsFor(remoteJid).isOpen && senderRole === 'everyone')) return;
-          if (voiceToken === 'voices') { await say('🎙️ *PIECK VOICE*\nEdge: '+(process.env.PIECK_EDGE_VOICE || 'en-US-AvaNeural')+'\n'+prefix+'vn <text> · '+prefix+'askvn <question>\nReply to your own VN with '+prefix+'voicechat yes to send it to Groq for transcription.\nStaff: '+prefix+'voicemode on/off (court narration)'); return; }
+          if (voiceToken === 'voices') {
+            const current = currentEdgeVoice(botState.config.edgeVoice);
+            await say('🎙️ *PIECK VOICES*\n\nCurrent: '+current+'\n\n'+EDGE_VOICES.map((v,i)=>`${i+1}. ${v}${v===current?' ✓':''}`).join('\n')+'\n\nOwner: '+prefix+'setvoice <number/name>\n'+prefix+'setvoice default — reset\n'+prefix+'vn <text> — test voice'); return;
+          }
+          if (voiceToken === 'setvoice') {
+            const choice = voiceSelection(senderRole, arg);
+            if (!choice.allowed) { await say('Only the bot owner can change my voice.'); return; }
+            if (!choice.voice && !choice.reset) { await say('Choose a voice from '+prefix+'voices.'); return; }
+            if (choice.reset) delete botState.config.edgeVoice;
+            else botState.config.edgeVoice = choice.voice;
+            persistState();
+            await say('🎙️ Voice changed to '+currentEdgeVoice(botState.config.edgeVoice)+'.\nTry '+prefix+'vn Hey, how do I sound?'); return;
+          }
           if (voiceToken === 'voicemode') {
             if (!['admin','owner','moderator'].includes(senderRole)) { await say('Staff only.'); return; }
             if (!['on','off'].includes(arg)) { await say('Use '+prefix+'voicemode on/off.'); return; }

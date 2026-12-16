@@ -24,3 +24,5 @@ Edge is an unofficial online service with no guaranteed free access or uptime. G
 Validation: see test output; limits are in memory and reset on restart. Actual Edge/Groq network calls, full typecheck, Render deployment and live WhatsApp voice delivery not tested here.
 
 Optional PIECK_EDGE_RATE=-4% and PIECK_EDGE_PITCH=-2Hz. Existing explicit voice environment setting overrides the default.
+
+Owner-only .setvoice <number/name> changes the global Edge voice and saves it in bot configuration. .voices lists options; .setvoice default resets to environment/default. All existing speech limits apply. Voice availability depends on Edge. Groq fallback, if enabled, retains its own voice.
