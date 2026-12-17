@@ -17,7 +17,8 @@ import { groupOf } from './community.ts';
 import { isPartyKind } from './partyGames.ts';
 import { loadCardArtwork } from './cardBattleArtwork.ts';
 import { userJid, identityJids, accountIds, selectTarget, rememberIdentity, knownIdentity, normalizeMentions } from './whatsappIdentity.ts';
-import { mentionsName, reactionVideo } from './animeReactions.ts';
+import { mentionsName, reactionGif } from './animeReactions.ts';
+import { nativeReactionVideo } from './reactionPlayback.ts';
 import { cloudEnabled } from './supabaseStore.ts';
 import { useCloudAuthState, clearCloudSession, inspectCloudSession, hasCloudSession } from './cloudAuth.ts';
 import { linkReply } from './aiThreads.ts';
@@ -39,8 +40,8 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import { botState, handleIncomingMessage, aiReplyThreads, tickCardBattle, tickGroupGames, findCommand, takeAfkReturn, markMafiaReopen, clearMafiaReopen, gameClock, deferGameClock, finishMafiaRoleSetup, cancelPartyRoleSetup, persistState, operatingMode, groupSettingsFor, recordGroupMessage, recordGroupJoin } from './botEngine.ts';
-import { compactPreviewContent, compactPreviewProtocol, sendCompactOrImage } from './compactPreview.ts';
-import { getThumbBufferByKey, getCommandImageBuffer, resolveLocalAsset } from './assets.ts';
+import { compactPreviewContent, compactPreviewProtocol, richPreviewEligible } from './compactPreview.ts';
+import { getThumbBufferByKey, resolveLocalAsset } from './assets.ts';
 import type { BotReplyPayload, CommandRole } from '../src/shared/botSchema.ts';
 
 export type BaileysConnectionStatus = 'disconnected' | 'connecting' | 'pairing' | 'connected' | 'error';
@@ -644,16 +645,16 @@ export async function sendBotReply(
     const reactionMentions = reaction.mentions;
     reply.text = reaction.text;
     try {
-      const refKey=`reaction:${reply.reactionTag}`;
-      if(await relayReference(sock,remoteJid,refKey,'video',quoted,reply.text,reactionMentions))return;
       if(!canUpload('reactions'))throw new Error('Media budget reached');
-      const video = await reactionVideo(reply.reactionTag);
-      const sent = await sock.sendMessage(remoteJid, { video, gifPlayback: true, caption: reply.text, mentions: reactionMentions }, { quoted });
+      const gif = await reactionGif(reply.reactionTag);
+      // WhatsApp displays this silent video as an inline looping GIF.
+      const video = await nativeReactionVideo(gif);
+      const sent = await sock.sendMessage(remoteJid, { video, mimetype: 'video/mp4', gifPlayback: true, caption: reply.text, mentions: reactionMentions }, { quoted });
       trackSentId(sent?.key?.id);
-      if(refAccount(sock))saveMediaRef(refAccount(sock),refKey,sent?.message?.videoMessage);
       return;
-    } catch {
-      const sent = await sock.sendMessage(remoteJid, { text: `${reply.text}\n(GIF temporarily unavailable.)`, mentions: reactionMentions }, { quoted });
+    } catch (err) {
+      void reportOwnerError(sock,'Reaction media',err);
+      const sent = await sock.sendMessage(remoteJid, { text: reply.text, mentions: reactionMentions }, { quoted });
       trackSentId(sent?.key?.id);
       return;
     }
@@ -710,42 +711,14 @@ export async function sendBotReply(
 
   const hasExplicitImage = Boolean(reply.imageBuffer || reply.imageUrl);
   if (!(reply.hideText && (imageSent || !hasExplicitImage))) {
-    // Commands without their own image send their matched anime artwork + caption in ONE native WhatsApp message
-    // Compact previews are restricted to the economy allowlist; native images remain the fallback.
-    const thumbsEnabled =
-      process.env.COMMAND_IMAGES?.trim().toLowerCase() !== 'off';
-    const canAttachCommandImage =
-      (thumbsEnabled || reply.handler === 'Preview Test') &&
-      !imageSent &&
-      !hasExplicitImage &&
-      reply.handler !== 'Menu' &&
-      Boolean(reply.thumbnail) &&
-      reply.thumbnail?.category !== 'Games' &&
-      reply.status !== 'blocked' &&
-      reply.status !== 'error' &&
-      finalText.length <= 1024;
-
-    const cmdImageBuf = canAttachCommandImage ? getCommandImageBuffer(reply.thumbnail?.thumbKey) : null;
-    if (cmdImageBuf) {
-      try {
-        const testing = reply.handler === 'Preview Test';
-        const preview = (testing || Date.now() >= previewRetryAfter) ? compactPreviewContent(reply, finalText, getThumbBufferByKey(reply.thumbnail?.thumbKey), mentions) : undefined;
-        if (testing && !preview) console.warn('[Preview] Test skipped: missing valid public URL or cached JPEG');
-        const imgMsg = await sendCompactOrImage(preview,
-          content => relayCompactPreview(sock, remoteJid, quoted, content),
-          () => sock.sendMessage(remoteJid, {
-            image: cmdImageBuf,
-            caption: testing ? `${finalText}\nNative image fallback (preview not sent).` : finalText,
-            ...(mentions.length ? {mentions} : {}),
-          }, { quoted }),
-          error => { previewRetryAfter = Date.now() + 300_000; console.warn('[Preview] Relay rejected; using native image:', error instanceof Error ? error.message : error); }
-        );
-        trackSentId(imgMsg?.key?.id);
-        imageSent = Boolean(imgMsg);
-        if (imgMsg?.key?.id) onTextSent?.(imgMsg.key.id);
-      } catch (err) {
-        console.warn('[Baileys] command image send failed, falling back to text:', err instanceof Error ? err.message : err);
-      }
+    // Decorative messages use a compact rich preview, never a full-image fallback.
+    if (!imageSent && !hasExplicitImage && finalText.length <= 3900 && richPreviewEligible(reply) && (reply.handler === 'Preview Test' || Date.now() >= previewRetryAfter)) {
+      const preview = compactPreviewContent(reply, finalText, getThumbBufferByKey(reply.thumbnail?.thumbKey || (['Social','Mafia','Party Games','Hot Potato'].includes(reply.handler) ? 'games' : 'pieck')), mentions);
+      if (preview) try {
+        const sent = await relayCompactPreview(sock, remoteJid, quoted, preview);
+        trackSentId(sent?.key?.id); imageSent = Boolean(sent?.key?.id);
+        if(sent?.key?.id)onTextSent?.(sent.key.id);
+      } catch(err) { previewRetryAfter = Date.now() + 300000; console.warn('[Preview] Falling back to plain text', err instanceof Error ? err.message : err); }
     }
 
     if (!imageSent || hasExplicitImage) {
@@ -1177,14 +1150,12 @@ async function createSocket(generation:number): Promise<WASocket> {
           const text = groupSettingsFor(ev.id).welcomeMessage
             .replace(/\{group\}/g, groupName)
             .replace(/@?\{user\}/g, tag);
-          const sent = await sock.sendMessage(ev.id, normalizeMentions(text, [participantJid]));
-          trackSentId(sent?.key?.id);
+          await sendBotReply(sock, ev.id, undefined, {text, mentions:[participantJid], handler:ev.action === 'add' ? 'Welcome' : 'Goodbye', thumbnail:{title:groupName,body:ev.action === 'add' ? 'Welcome to the group' : 'Goodbye',imageUrl:'/assets/pieck-thumb.jpg',sourceUrl:'/pieck',thumbKey:'pieck'}});
         } else if (ev.action === 'remove' && groupSettingsFor(ev.id).leaveEnabled) {
           const text = groupSettingsFor(ev.id).leaveMessage
             .replace(/\{group\}/g, groupName)
             .replace(/@?\{user\}/g, tag);
-          const sent = await sock.sendMessage(ev.id, normalizeMentions(text, [participantJid]));
-          trackSentId(sent?.key?.id);
+          await sendBotReply(sock, ev.id, undefined, {text, mentions:[participantJid], handler:ev.action === 'add' ? 'Welcome' : 'Goodbye', thumbnail:{title:groupName,body:ev.action === 'add' ? 'Welcome to the group' : 'Goodbye',imageUrl:'/assets/pieck-thumb.jpg',sourceUrl:'/pieck',thumbKey:'pieck'}});
         }
       }
     } catch {

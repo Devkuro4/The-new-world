@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ReactionLibraryPanel } from './ReactionLibraryPanel';
 import { AiConfigPanel } from './AiConfigPanel';
 import type { BotConfig, GroupSettings } from '../shared/botSchema';
 
@@ -73,6 +74,7 @@ export const GroupAiPanel: React.FC<GroupAiPanelProps> = ({
   return (
     <div className="space-y-5">
       <AiConfigPanel />
+      <ReactionLibraryPanel />
       <div>
         <h1 className="font-display text-xl font-semibold text-slate-900">
           Group Moderation & AI Persona

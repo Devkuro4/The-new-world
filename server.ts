@@ -1,3 +1,4 @@
+import {restoreReactionLibrary,listReactionLibrary,getReactionAsset,addReactionAsset,setReactionEnabled,setOnlineReactions} from './server/reactionLibrary.ts';
 import {saveUploadedSprite,restoreUploadedSprites,restoreLocalUploadedSprites} from './server/spriteSync.ts';
 import {restoreBandwidth,flushBandwidth} from './server/bandwidth.ts';
 import crypto from 'node:crypto';
@@ -117,6 +118,7 @@ async function startServer() {
   await restoreUploadedSprites();
   await restoreCloudState();
   await restoreBandwidth();
+  await restoreReactionLibrary();
   const app = express();
   const port = Number(process.env.PORT) || 3000;
 
@@ -168,6 +170,13 @@ async function startServer() {
     if (validSession(parseCookies(req.headers.cookie)[cookieName])) return next();
     res.status(401).json({ error: 'Authentication required.' });
   });
+  // Uses the existing authenticated dashboard session; no public media endpoint.
+  app.use('/api/reactions', (_req,res,next)=>{if(!adminPassword)return res.status(403).json({error:'Configure ADMIN_PASSWORD first.'});next();});
+  app.get('/api/reactions', async(req,res)=>{try{return res.json(await listReactionLibrary(String(req.query.tag||'hug')));}catch(e){return res.status(400).json({error:String(e)});}});
+  app.get('/api/reactions/:tag/:id', async(req,res)=>{try{const gif=await getReactionAsset(req.params.tag,req.params.id);res.setHeader('Cache-Control','private, max-age=300');res.setHeader('X-Content-Type-Options','nosniff');return res.type('image/gif').send(gif);}catch{return res.sendStatus(404);}});
+  app.post('/api/reactions', async(req,res)=>{try{const {tag,name,data,authorized}=req.body||{};if(authorized!==true||typeof data!=='string'||data.length>800010||!/^data:image\/gif;base64,[A-Za-z0-9+/=]+$/.test(data))throw Error('Select an authorized animated GIF under 600 KB');await addReactionAsset(String(tag),String(name||'reaction.gif'),Buffer.from(data.split(',')[1],'base64'));return res.json({ok:true});}catch(e){return res.status(400).json({error:String(e)});}});
+  app.patch('/api/reactions/:tag/:id',async(req,res)=>{try{if(typeof req.body?.enabled!=='boolean')throw Error('Invalid enabled value');await setReactionEnabled(req.params.tag,req.params.id,req.body.enabled);return res.json({ok:true});}catch(e){return res.status(400).json({error:String(e)});}});
+  app.put('/api/reactions/settings',async(req,res)=>{try{if(typeof req.body?.online!=='boolean')throw Error('Invalid online value');await setOnlineReactions(req.body.online);return res.json({ok:true});}catch(e){return res.status(400).json({error:String(e)});}});
   // The AI configuration must never be writable on an unauthenticated deployment.
   app.get('/api/ai/settings', (_req, res) => {
     if (!adminPassword) return res.status(403).json({error:'Configure ADMIN_PASSWORD on Render first.'});

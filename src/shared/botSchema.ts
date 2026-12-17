@@ -489,6 +489,8 @@ export const DEFAULT_COMMANDS: BotCommandDef[] = [
 
 
   // Interaction (SFW Anime Reactions)
+  { name: 'animekick', category: 'Interaction', description: 'Comedic anime kick GIF', usage: '.animekick @user', role: 'everyone', enabled: true },
+  { name: 'smug', category: 'Interaction', description: 'Smug anime GIF', usage: '.smug', role: 'everyone', enabled: true },
   { name: 'hug', category: 'Interaction', description: 'Send a warm anime hug GIF/reaction', usage: '.hug [@user]', role: 'everyone', enabled: true },
   { name: 'kiss', category: 'Interaction', description: 'Send an anime cheek-kiss reaction', usage: '.kiss [@user]', role: 'everyone', enabled: true },
   { name: 'slap', category: 'Interaction', description: 'Send a comedic anime slap reaction', usage: '.slap [@user]', role: 'everyone', enabled: true },

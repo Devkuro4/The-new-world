@@ -1,0 +1,5 @@
+Reaction Library: Group Moderation & AI Persona > Reaction Library.
+Requires existing ADMIN_PASSWORD dashboard login. This uses the existing shared admin login, not distinct moderator accounts.
+Upload authorized animated GIFs (600 KB max), choose a category, preview, enable/disable, toggle online fallback. Managed assets persist in existing Supabase key-value storage when enabled, otherwise local disk. Limit: 300 managed files / 40 MB raw GIFs. Saved assets take priority; online provider is used only when no usable saved GIF exists. Native WhatsApp GIF playback remains enabled.
+No third-party GIF files are bundled: upload authorized assets yourself. No bulk provider downloads or automatic permanent saving of online GIFs. Existing repository GIFs in assets/reactions/<tag>/ are detected. Disabling is supported; permanent deletion and reuse of WhatsApp upload references are not implemented in this patch.
+Validation: changed TypeScript/TSX transpilation syntax and local library tests using a temporary test GIF. Full application build, Supabase deployment, dashboard integration and live WhatsApp delivery not verified.
