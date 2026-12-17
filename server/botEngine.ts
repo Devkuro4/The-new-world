@@ -19,7 +19,7 @@ const cardBattleRegistry = cardBattleRequire('./cardBattle/registry.cjs');
 const CARD_BATTLE_ROSTER_VERSION = 'exact-card-variants-v1';
 import { reactions, mentionLabel } from './animeReactions.ts';
 import { cloudEnabled, readCloud, queueBotSnapshot } from './supabaseStore.ts';
-import { type AiContext, threadKey, serialize, clearThreads, relevantMemories, chatPrompt } from './aiThreads.ts';
+import { type AiContext, threadKey, serialize, clearThreads, relevantMemories, chatPrompt, needsConversationContext } from './aiThreads.ts';
 import { CommandQueueBusy } from './operationDeadline.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -1677,7 +1677,7 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
         };
       } else {
         captureLocalMemories(player, input);
-        const key = threadKey(params, player.id);
+        const key = threadKey(params, player.id, botState.aiConversations);
         const history = getAiHistory(key);
         const previous = params.quotedFromBot ? params.quotedText : history.at(-1)?.role === 'assistant' ? history.at(-1)?.content : undefined;
         const safeLocal = !params.quotedText || params.quotedFromBot;
@@ -1685,7 +1685,8 @@ async function handleIncomingMessageInternal(params: IncomingParams): Promise<Bo
         const localReply = directReply ?? (safeLocal && ultraSaverEnabled() ? saverMicroReply(input) : undefined);
         if (localReply === undefined && !hasGroqKey()) throw new Error('AI API key is not configured');
         if (localReply === undefined) botState.stats.totalAiCalls += 1;
-        const aiText = localReply ?? await askGroqText(chatPrompt(params, params.senderName, input), buildAiSystemInstruction(player, input), history, classifyAi(input, !!params.quotedText && !params.quotedFromBot));
+        const tier = classifyAi(input, needsConversationContext(input, params, history.length > 0));
+        const aiText = localReply ?? await askGroqText(chatPrompt(params, params.senderName, input), buildAiSystemInstruction(player, input), history, tier);
         if (botState.config.chatSleeping) return {text:"",handler:"Chat Sleeping"};
         appendAiTurn(key, input, aiText);
         aiReplyThreads.set(params, key);
@@ -4718,10 +4719,10 @@ async function executeBuiltInCommand(
     botState.stats.totalAiCalls += 1;
     const conversational = ['gpt', 'perplexity', 'copilot'].includes(cmd);
     const context = aiContext || { source: source || 'unknown', chatMode, quotedText };
-    const key = conversational ? threadKey(context, player.id) : '';
+    const key = conversational ? threadKey(context, player.id, botState.aiConversations) : '';
     if (conversational && argStr) captureLocalMemories(player, argStr);
     const task = cmd === 'tldr' ? 'Summarize concisely: ' : cmd === 'imagine' ? 'Write an anime art prompt: ' : cmd === 'copilot' ? 'Answer as a programming expert: ' : '';
-    const answer = await askGroqText(chatPrompt(context, player.name, task + (argStr || (quotedText ? 'Respond to the quoted message.' : effectiveInput))), conversational ? buildAiSystemInstruction(player, argStr) : buildSystemInstruction(), conversational ? getAiHistory(key) : [], conversational ? classifyAi(effectiveInput, !!quotedText) : 'standard');
+    const answer = await askGroqText(chatPrompt(context, player.name, task + (argStr || (quotedText ? 'Respond to the quoted message.' : effectiveInput))), conversational ? buildAiSystemInstruction(player, argStr) : buildSystemInstruction(), conversational ? getAiHistory(key) : [], conversational ? classifyAi(effectiveInput, needsConversationContext(effectiveInput, context, getAiHistory(key).length > 0)) : 'standard');
     if (conversational) {
       appendAiTurn(key, argStr || 'Respond to the quoted message.', answer);
       if (aiContext) aiReplyThreads.set(aiContext, key);

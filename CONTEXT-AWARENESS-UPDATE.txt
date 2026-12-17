@@ -1,0 +1,5 @@
+Conversation context update (cumulative over Dry Personality)
+- Replies to Pieck and short context-dependent follow-ups now use the standard context budget (up to six recent turns in Ultra Saver, subject to dashboard limits), rather than treating them as isolated casual turns. Standard routing keeps the configured lightweight model.
+- Exact unique prior assistant quotes can recover a speaker's own persisted thread after in-memory anchors disappear. Ambiguous or other-speaker threads remain isolated.
+- Shared compact/full/voice continuity instructions explicitly distinguish current speaker and quoted author, resolve pronouns and avoid vague compliments. Context-sensitive questions remain outside the local response shortcuts.
+- Tests: node --experimental-strip-types server/test-context-awareness.mjs, test-personality.mjs and test-ai-router.mjs passed (mocked inference for router). No live provider, WhatsApp or full app build verification.

@@ -7,10 +7,19 @@ const enqueue = createSerialQueue();
 const scope = (c: AiContext) => JSON.stringify([c.source, c.chatMode, c.groupId || 'unknown']);
 const base = (c: AiContext, owner: string) => JSON.stringify([scope(c), owner]);
 const anchorKey = (c: AiContext, id: string) => JSON.stringify([scope(c), id]);
-export function threadKey(c: AiContext, owner: string): string {
+export function threadKey(c: AiContext, owner: string, store?: Record<string, Turn[]>): string {
   const b = base(c, owner);
   const quoted = c.quotedMessageId && anchors.get(anchorKey(c, c.quotedMessageId));
-  const thread = c.quotedMessageId ? (quoted && quoted.owner === owner ? quoted.thread : c.quotedMessageId) : latest.get(b) || 'default';
+  // After a restart the in-memory reply anchors disappear. Recover only an
+  // exact, unique assistant quote in this speaker's own persisted threads.
+  let recovered: string | undefined;
+  if (!quoted && c.quotedFromBot && c.quotedText && store) {
+    const matches = Object.entries(store).filter(([key, turns]) => {
+      try { return JSON.parse(key)[0] === b && turns.some(t => t.role === 'assistant' && t.content === c.quotedText); } catch { return false; }
+    });
+    if (matches.length === 1) recovered = JSON.parse(matches[0][0])[1];
+  }
+  const thread = c.quotedMessageId ? (quoted && quoted.owner === owner ? quoted.thread : recovered || c.quotedMessageId) : latest.get(b) || 'default';
   latest.set(b, thread);
   if (latest.size > 5000) latest.delete(latest.keys().next().value!);
   return JSON.stringify([b, thread]);
@@ -39,4 +48,11 @@ export function relevantMemories(notes: string[], input: string): string[] {
 }
 export function chatPrompt(c: AiContext, name: string, input: string) {
   return JSON.stringify({ currentSpeaker: name, currentMessage: input, quotedMessage: c.quotedText ? { author: c.quotedFromBot ? 'Pieck (your previous reply)' : c.quotedSenderId || 'unknown', text: c.quotedText.slice(0, 3500) } : undefined });
+}
+// Short does not mean context-free. Keep extra history for references and
+// follow-ups without spending a second inference request to classify them.
+export function needsConversationContext(input: string, c: AiContext, hasHistory: boolean): boolean {
+  if (c.quotedText || c.quotedMessageId) return true;
+  if (!hasHistory) return false;
+  return /\b(?:me|you|him|her|them|he|she|they|it|that|this|those|these|mean|said|again|why|what about|wbu|hbu|same|really|which|who)\b/i.test(input) || input.trim().length < 40;
 }
