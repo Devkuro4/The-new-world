@@ -1,0 +1,6 @@
+Conversation reliability update (based on Pieck-Large-GIF-Upload-Cumulative.zip)
+- Save WhatsApp reply IDs with assistant turns and recover the same speaker/chat thread after a restart. A sent-message ID also identifies a bot quote when WhatsApp participant metadata is missing.
+- Pass the previous assistant reply explicitly when it is not already supplied as a bot quote. Preserve standard context routing for follow-ups.
+- Ground standalone wyd/wydd replies in the current conversation rather than fabricated activities. Clarify dismissive slang in the shared policy. Remove adjacent duplicate clauses and repair the specific unsupported article-activity scenario.
+- No new model, API key, extra inference call, or paid service. Prior bulk GIF upload, compression, media and other cumulative changes are preserved.
+- Local tests: node --experimental-strip-types server/test-conversation-continuity.mjs; existing context-awareness, conversation-quality, personality and AI-router tests. Syntax checks for botEngine and baileysManager. No live WhatsApp/provider calls or full application build performed. Heuristic repair is not a guarantee of model quality. Persistent reply IDs only apply to newly sent replies; older threads retain text-based recovery.

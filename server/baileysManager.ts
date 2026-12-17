@@ -1428,7 +1428,7 @@ async function createSocket(generation:number): Promise<WASocket> {
           messageId: msg.key.id || undefined,
           quotedMessageId: context?.stanzaId || undefined,
           quotedSenderId: context?.participant || undefined,
-          quotedFromBot: !!context?.participant && identityJids(context.participant, undefined, participants).some(jid => botJids.includes(jid)),
+          quotedFromBot: !!context?.stanzaId && sentMessageIds.has(context.stanzaId) || !!context?.participant && identityJids(context.participant, undefined, participants).some(jid => botJids.includes(jid)),
           text,
           quotedText: extractQuotedText(msg),
           mediaBuffer,
@@ -1487,7 +1487,7 @@ async function createSocket(generation:number): Promise<WASocket> {
         if(effect.tagList)outgoing={...outgoing,text:applyTextUi(outgoing.text)};
         const deliver = () => sendBotReply(sock, remoteJid, msg, outgoing, effect.mentions, id => {
           const key = aiReplyThreads.get(incoming);
-          if (key) linkReply(incoming, incoming.senderId, key, id);
+          if (key) { linkReply(incoming, incoming.senderId, key, id, botState.aiConversations); persistState(); }
         });
         stage = 'delivery';
         if(stopTyping && outgoing.text && ['Groq AI (Auto)','Identity'].includes(outgoing.handler)) {
