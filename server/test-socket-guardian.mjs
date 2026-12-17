@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {SocketGuardian} from './socketGuardian.ts';
+const g=new SocketGuardian(), start=100_000_000;
+g.opened(start);
+assert.equal(g.suspect(start+30*60_000),false);
+g.sent();g.sent();
+assert.equal(g.suspect(start+19*60_000),false);
+assert.equal(g.suspect(start+21*60_000),true);
+assert.equal(g.shouldRecover(false,start+21*60_000),false);
+assert.equal(g.shouldRecover(true,start+21*60_000),true);
+g.probe(false,start+21*60_000);assert.equal(g.shouldRecover(false,start+21*60_000),false);
+g.probe(false,start+22*60_000);assert.equal(g.shouldRecover(false,start+22*60_000),true);
+g.recovery('failed probes',start+22*60_000);assert.equal(g.shouldRecover(true,start+23*60_000),false);
+g.opened(start+23*60_000);assert.equal(g.failures,0);assert.equal(g.recoveries,1);
+g.sent();g.sent();g.received(true,start+24*60_000);assert.equal(g.sends,0);
+g.probe(false);g.probe(true);assert.equal(g.failures,0);
+const done=g.begin();assert.equal(g.snapshot().pending,1);done();done();assert.equal(g.snapshot().pending,0);
+console.log('PASS: quiet groups, suspicion, optional silent recovery, probe failures, recovery cooldown, receive reset, pending tracking');

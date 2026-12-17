@@ -25,6 +25,7 @@ export interface BaileysStatusSnapshot {
   lastError: string | null;
   hasSavedSession: boolean;
   groups: BaileysGroupSummary[];
+  guardian?: {openedAt:number;lastUpsertAt:number;lastExternalAt:number;sends:number;lastProbeAt:number;lastProbeOk:boolean|null;probeFailures:number;suspect:boolean;pending:number;oldestPendingMs:number;lastRecoveryAt:number;recoveryReason:string;recoveries:number};
 }
 
 interface DeployWebhookPanelProps {
@@ -52,6 +53,15 @@ export const DeployWebhookPanel: React.FC<DeployWebhookPanelProps> = ({
   const [pairingLoading, setPairingLoading] = useState(false);
   const [pairingError, setPairingError] = useState('');
   const [refreshingGroups, setRefreshingGroups] = useState(false);
+  const [guardianBusy,setGuardianBusy]=useState(false);
+  const [guardianError,setGuardianError]=useState('');
+  async function guardianAction(action:'diagnose'|'restart'){
+    if(action==='restart'&&!window.confirm('Reconnect WhatsApp using the saved session?'))return;
+    setGuardianBusy(true);setGuardianError('');
+    try{const res=await fetch('/api/baileys/guardian/'+action,{method:'POST'});const data=await res.json();if(!res.ok)throw Error(data.error||'Request failed');setBaileys(data);}
+    catch(error){setGuardianError(error instanceof Error?error.message:'Request failed');}finally{setGuardianBusy(false);}
+  }
+  const timeLabel=(value?:number)=>value?new Date(value).toLocaleString():'Not recorded';
 
   // Meta webhook tester state
   const [testCommand, setTestCommand] = useState(`${prefix}anime Frieren`);
@@ -71,7 +81,7 @@ export const DeployWebhookPanel: React.FC<DeployWebhookPanelProps> = ({
 
   // Poll Baileys connection state while pairing or connecting
   useEffect(() => {
-    if (baileys.status !== 'pairing' && baileys.status !== 'connecting') return;
+
     const timer = setInterval(async () => {
       try {
         const res = await fetch('/api/baileys/status');
@@ -82,7 +92,7 @@ export const DeployWebhookPanel: React.FC<DeployWebhookPanelProps> = ({
       } catch {
         // ignore transient poll error
       }
-    }, 2500);
+    }, baileys.status === 'pairing' || baileys.status === 'connecting' ? 2500 : 10000);
     return () => clearInterval(timer);
   }, [baileys.status]);
 
@@ -241,6 +251,26 @@ export const DeployWebhookPanel: React.FC<DeployWebhookPanelProps> = ({
           Sync Pieck directly to your WhatsApp number using an 8-digit pairing code so the bot runs live inside your WhatsApp groups.
         </p>
       </div>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+        <h2 className="font-semibold text-slate-900">Socket Guardian</h2>
+        <p className="text-sm text-slate-500">Connection diagnostics and session-preserving recovery. A successful probe does not guarantee incoming message delivery.</p>
+        {baileys.guardian && <div className="space-y-1 text-sm text-slate-700">
+          <div>Connection: {baileys.status}</div>
+          <div>Receive status: {baileys.guardian.suspect?'Unconfirmed — prolonged receive silence':baileys.guardian.lastExternalAt?'Incoming events observed':'Awaiting incoming events'}</div>
+          <div>Last incoming group event: {timeLabel(baileys.guardian.lastExternalAt)}</div>
+          <div>Last upsert: {timeLabel(baileys.guardian.lastUpsertAt)}</div>
+          <div>Last probe: {timeLabel(baileys.guardian.lastProbeAt)} ({baileys.guardian.lastProbeOk===null?'not tested':baileys.guardian.lastProbeOk?'passed':'failed'})</div>
+          <div>Pending handlers: {baileys.guardian.pending} · oldest {Math.round(baileys.guardian.oldestPendingMs/1000)}s</div>
+          <div>Last recovery: {timeLabel(baileys.guardian.lastRecoveryAt)} {baileys.guardian.recoveryReason}</div>
+          <div>Recovery attempts: {baileys.guardian.recoveries}</div>
+        </div>}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={guardianBusy||baileys.status!=='connected'} onClick={()=>void guardianAction('diagnose')} className="rounded border px-3 py-2 text-sm disabled:opacity-50">Run diagnostics</button>
+          <button type="button" disabled={guardianBusy||baileys.status!=='connected'||!baileys.hasSavedSession} onClick={()=>void guardianAction('restart')} className="rounded border px-3 py-2 text-sm disabled:opacity-50">Restart socket</button>
+        </div>
+        {guardianError&&<p className="text-sm text-red-600">{guardianError}</p>}
+      </section>
 
       {/* Live Baileys Pairing Card */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">

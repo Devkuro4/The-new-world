@@ -1,3 +1,4 @@
+import { SocketGuardian } from './socketGuardian.ts';
 import { sleepIntent, modeAllows, technicalFailure, shouldReportReplyError, safeDiagnostic, quietFallback } from './chatControl.ts';
 import { conversationPolicy } from './pieckPersonality.ts';
 import { synthesizeVoice, reserveVoice, voiceEnabled, speechText, transcribeVoice, EDGE_VOICES, currentEdgeVoice, voiceSelection } from './pieckVoice.ts';
@@ -60,6 +61,7 @@ export interface BaileysStatusSnapshot {
   lastError: string | null;
   hasSavedSession: boolean;
   groups: BaileysGroupSummary[];
+  guardian: ReturnType<SocketGuardian['snapshot']>;
 }
 
 const DATA_DIR = process.env.DATA_DIR
@@ -69,9 +71,12 @@ const AUTH_DIR = path.join(DATA_DIR, 'baileys_auth');
 const logger = pino({ level: process.env.PIECK_WA_DEBUG === 'on' ? 'debug' : 'silent' });
 // Logs contain event counts and stages, never message bodies or member IDs.
 let socketOpenedAt = 0;
-let lastExternalUpsertAt = 0;
-let sendsSinceExternalUpsert = 0;
-let lastReceiveRecoveryAt = 0;
+const guardian = new SocketGuardian();
+let probeInFlight: Promise<void> | null = null;
+let startInFlight: Promise<WASocket> | null = null;
+let credentialTail: Promise<void> = Promise.resolve();
+let lifecycleGeneration = 0;
+let recoveryNotice = '';
 let lastReceiveLogAt = 0;
 let suppressedReceiveLogs = 0;
 function receiveLog(message: string, important = false): void {
@@ -489,8 +494,9 @@ function installBandwidthGuard(sock:WASocket){
       // All ordinary bot media paths pass buffers. Unknown lengths are blocked to avoid an unbounded upload.
       if(Buffer.isBuffer(value)){if(!reserveUpload(bucket,value.length))throw new Error('Monthly media bandwidth protection is active.');}else if(bandwidthGuardEnabled()){throw new Error('Unknown media size under bandwidth protection.');}
     }else{countTraffic('other',Math.min(64_000,Buffer.byteLength(JSON.stringify(content)))+512);}
+    if(activeSock!==sock) throw Error('Socket changed before send');
     const sent = await original(jid,content,options);
-    if (activeSock === sock && status === 'connected' && jid.endsWith('@g.us') && sent?.key?.id) sendsSinceExternalUpsert++;
+    if (activeSock === sock && status === 'connected' && jid.endsWith('@g.us') && sent?.key?.id) guardian.sent();
     return sent;
   }) as WASocket['sendMessage'];
 }
@@ -1000,31 +1006,62 @@ function scheduleReconnect(): void {
   reconnectTimer = setTimeout(() => {
     if (manualDisconnect || activeSock) return;
     void startSocket().catch(err => {
+      if(manualDisconnect) return;
       status = 'error'; lastError = err instanceof Error ? err.message : 'Reconnect failed';
       scheduleReconnect();
     });
   }, delay);
 }
 
-// Do not restart merely because a group is quiet. Require successful outgoing
-// traffic and prolonged absence of incoming events; rate-limit the precautionary
-// reconnect. Standby, logout, and explicit disconnect remain authoritative.
-const receiveWatchdog = setInterval(() => {
-  const sock = activeSock;
-  const now = Date.now();
-  if (!sock || manualDisconnect || status !== 'connected' || !hasSavedCreds()) return;
-  if (process.env.PIECK_RX_RECOVERY === 'off') return;
-  if (!socketOpenedAt || now - Math.max(socketOpenedAt, lastExternalUpsertAt) < 20 * 60_000 || sendsSinceExternalUpsert < 2 || now - lastReceiveRecoveryAt < 30 * 60_000) return;
-  lastReceiveRecoveryAt = now;
-  console.warn('[WA recovery] No external upserts for 20 minutes despite successful sends; reconnecting without logout (may be an idle group).');
-  activeSock = null;
-  status = 'connecting';
-  try { sock.end(undefined); } catch (error) { console.warn('[WA recovery] Socket close failed', error); }
+// Never infer a broken receive path solely from an idle group. Two failed
+// authenticated queries justify recovery; silent receive recovery is opt-in.
+async function probeSocket(): Promise<void> {
+  if (probeInFlight) return probeInFlight;
+  const sock=activeSock;
+  if (!sock || manualDisconnect || status !== 'connected') return;
+  const task=(async()=>{
+    let ok=false;
+    try { await withDeadline(()=>sock.groupFetchAllParticipating(), 12000, 'Socket health probe'); ok=true; } catch { /* record failure */ }
+    if(activeSock===sock && !manualDisconnect) guardian.probe(ok);
+  })();
+  probeInFlight=task;
+  try { await task; } finally { if(probeInFlight===task) probeInFlight=null; }
+}
+export async function runSocketDiagnostics(): Promise<BaileysStatusSnapshot> {
+  await probeSocket(); return getBaileysStatus();
+}
+export async function restartSocketPreservingSession(reason='Owner requested restart'): Promise<BaileysStatusSnapshot> {
+  const sock=activeSock;
+  if(manualDisconnect || status !== 'connected' || !sock || !hasSavedCreds()) throw Error('No active saved session to restart.');
+  guardian.recovery(reason); recoveryNotice=reason;
+  activeSock=null; status='connecting'; lifecycleGeneration++;
+  try { sock.end(undefined); } catch { /* already closed */ }
   scheduleReconnect();
-}, 60_000);
+  return getBaileysStatus();
+}
+const receiveWatchdog=setInterval(()=>{
+  if(!activeSock || manualDisconnect || status!=='connected' || !hasSavedCreds() || process.env.PIECK_RX_RECOVERY==='off') return;
+  if(Date.now()-guardian.lastProbeAt<(guardian.failures||guardian.suspect()?60_000:5*60_000)) return;
+  const observedSocket=activeSock;
+  void probeSocket().then(()=>{
+    if(activeSock===observedSocket && guardian.shouldRecover(process.env.PIECK_RX_SILENT_RECOVERY==='on') && activeSock && !manualDisconnect && status==='connected') {
+      const reason=guardian.failures>=2?'Two failed authenticated health probes':'Prolonged incoming silence despite outgoing traffic (precaution)';
+      return restartSocketPreservingSession(reason).then(()=>undefined);
+    }
+  }).catch(error=>console.warn('[WA guardian] Recovery failed',error));
+},60_000);
 receiveWatchdog.unref();
 
-async function startSocket(): Promise<WASocket> {
+function startSocket(): Promise<WASocket> {
+  if(activeSock) return Promise.resolve(activeSock);
+  if(startInFlight) return startInFlight;
+  const generation=++lifecycleGeneration;
+  const task=createSocket(generation);
+  startInFlight=task;
+  void task.finally(()=>{if(startInFlight===task)startInFlight=null;}).catch(()=>{});
+  return task;
+}
+async function createSocket(generation:number): Promise<WASocket> {
   clearReconnectTimer();
   manualDisconnect = false;
   lastError = null;
@@ -1034,10 +1071,12 @@ async function startSocket(): Promise<WASocket> {
     fs.mkdirSync(AUTH_DIR, { recursive: true });
   }
 
+  await credentialTail;
+  if (generation !== lifecycleGeneration || manualDisconnect) throw Error('WhatsApp startup cancelled');
   const { state, saveCreds } = await (cloudEnabled ? useCloudAuthState() : useMultiFileAuthState(AUTH_DIR));
   const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: [2, 3000, 1015901307] as [number, number, number] }));
 
-  if (manualDisconnect) throw new Error('WhatsApp startup cancelled');
+  if (manualDisconnect || generation !== lifecycleGeneration) throw new Error('WhatsApp startup cancelled');
   const sock = makeWASocket({
     version,
     logger,
@@ -1059,7 +1098,7 @@ async function startSocket(): Promise<WASocket> {
   groupMetadataCache.clear();groupMetaPending.clear();
   activeSock = sock;
 
-  sock.ev.on('creds.update', () => { if (activeSock === sock) void saveCreds().catch(err => { lastError = 'WhatsApp credential save failed'; console.error(lastError, err); }); });
+  sock.ev.on('creds.update', () => { if (activeSock === sock) credentialTail=credentialTail.then(()=>saveCreds()).catch(err=>{lastError='WhatsApp credential save failed';console.error(lastError,err);}); });
 
   sock.ev.on('connection.update', async (update) => {
     if (activeSock !== sock) return;
@@ -1068,8 +1107,7 @@ async function startSocket(): Promise<WASocket> {
     if (connection === 'open') {
       status = 'connected';
       socketOpenedAt = Date.now();
-      lastExternalUpsertAt = socketOpenedAt;
-      sendsSinceExternalUpsert = 0;
+      guardian.opened(socketOpenedAt);
       console.info('[WA receive] Socket connected; listening for messages.upsert');
       reconnectAttempts = 0;
       pairingCode = null;
@@ -1077,6 +1115,11 @@ async function startSocket(): Promise<WASocket> {
       connectedUser = sock.user
         ? { id: normalizeJidToNumber(sock.user.id), name: sock.user.name }
         : null;
+      if(recoveryNotice){
+        const reason=recoveryNotice; recoveryNotice='';
+        const number=botState.config.ownerNumber.replace(/\D/g,'');
+        if(/^\d{7,15}$/.test(number)) void withDeadline(()=>sock.sendMessage(number+'@s.whatsapp.net',{text:`Pieck • socket recovery\nReason: ${reason}\nSession: reused saved credentials\nStatus: connected (incoming delivery not yet verified)`}),8000,'Recovery notice').then(sent=>trackSentId(sent?.key?.id)).catch(()=>console.warn('[WA guardian] Recovery notice failed'));
+      }
       await refreshGroupsList(sock);
       return;
     }
@@ -1100,6 +1143,7 @@ async function startSocket(): Promise<WASocket> {
         cachedGroups = [];
         lastError = 'WhatsApp session logged out from phone. Pair again with your phone number.';
         try {
+          await credentialTail;
           if (cloudEnabled) await clearCloudSession();
           fs.rmSync(AUTH_DIR, { recursive: true, force: true });
         } catch {
@@ -1151,12 +1195,13 @@ async function startSocket(): Promise<WASocket> {
   sock.ev.on('messages.upsert', (upsert) => {
     if (activeSock !== sock) return;
     const external = upsert.messages.filter(msg => !msg.key.fromMe && msg.key.remoteJid?.endsWith('@g.us') && msg.message && (upsert.type === 'notify' || isFreshAppend(msg.messageTimestamp, Date.now(), socketOpenedAt)));
-    if (external.length) { lastExternalUpsertAt = Date.now(); sendsSinceExternalUpsert = 0; }
+    guardian.received(external.length>0);
     receiveLog(`upsert type=${upsert.type} count=${upsert.messages.length} externalGroup=${external.length}`);
     if (upsert.type !== 'notify' && upsert.type !== 'append') return;
     const prefix = botState.config.prefix || '.';
 
     void Promise.all(upsert.messages.map(async msg => {
+      const finishGuardian=guardian.begin();
       let playKeys: string[] = [];
       let stopTyping: (()=>void)|undefined;
       let typingStarted=0;
@@ -1490,7 +1535,7 @@ async function startSocket(): Promise<WASocket> {
         lastError = err instanceof Error ? err.message : 'Message handler error';
         console.error('[Baileys] incoming message error:', err);
         void reportOwnerError(sock, 'Incoming message', err);
-      } finally { stopTyping?.(); if (watchdog) clearTimeout(watchdog); playKeys.forEach(id=>activePlayUsers.delete(id)); if(measuredCommand&&process.env.PIECK_LATENCY_LOG==='on')console.info(`[Latency] total=${Math.round(performance.now()-started)}ms metadata=${Math.round(metaMs)}ms engine=${Math.round(engineMs)}ms delivery=${Math.round(sendMs)}ms`); }
+      } finally { finishGuardian(); stopTyping?.(); if (watchdog) clearTimeout(watchdog); playKeys.forEach(id=>activePlayUsers.delete(id)); if(measuredCommand&&process.env.PIECK_LATENCY_LOG==='on')console.info(`[Latency] total=${Math.round(performance.now()-started)}ms metadata=${Math.round(metaMs)}ms engine=${Math.round(engineMs)}ms delivery=${Math.round(sendMs)}ms`); }
     })).catch(error => console.error('[WA receive] Batch failed:', error));
   });
 
@@ -1508,6 +1553,7 @@ export async function requestPairingForNumber(
 
   // Cleanly tear down previous socket & unregistered auth so pairing starts fresh
   manualDisconnect = true;
+  lifecycleGeneration++; recoveryNotice='';
   clearReconnectTimer();
   if (activeSock) {
     try {
@@ -1517,6 +1563,8 @@ export async function requestPairingForNumber(
     }
     activeSock = null;
   }
+  await startInFlight?.catch(()=>{});
+  await credentialTail;
   try {
     if (cloudEnabled) await clearCloudSession();
           fs.rmSync(AUTH_DIR, { recursive: true, force: true });
@@ -1588,6 +1636,7 @@ export async function requestPairingForNumber(
 
 export async function disconnectBaileysSession(): Promise<BaileysStatusSnapshot> {
   manualDisconnect = true;
+  lifecycleGeneration++; recoveryNotice='';
   clearReconnectTimer();
   if (activeSock) {
     try {
@@ -1601,6 +1650,8 @@ export async function disconnectBaileysSession(): Promise<BaileysStatusSnapshot>
     }
     activeSock = null;
   }
+  await startInFlight?.catch(()=>{});
+  await credentialTail;
   try {
     if (cloudEnabled) await clearCloudSession();
           fs.rmSync(AUTH_DIR, { recursive: true, force: true });
@@ -1623,6 +1674,7 @@ export async function disconnectBaileysSession(): Promise<BaileysStatusSnapshot>
  */
 export async function pauseBaileysForStandby(): Promise<BaileysStatusSnapshot> {
   manualDisconnect = true;
+  lifecycleGeneration++; recoveryNotice='';
   clearReconnectTimer();
   const sock = activeSock;
   activeSock = null;
@@ -1633,6 +1685,8 @@ export async function pauseBaileysForStandby(): Promise<BaileysStatusSnapshot> {
       // The socket may already have been closed by Render/WhatsApp.
     }
   }
+  await startInFlight?.catch(()=>{});
+  await credentialTail;
   status = 'disconnected';
   pairingCode = null;
   pairingPhone = null;
@@ -1657,15 +1711,19 @@ export function getBaileysStatus(): BaileysStatusSnapshot {
     lastError,
     hasSavedSession: hasSavedCreds(),
     groups: cachedGroups,
+    guardian: guardian.snapshot(),
   };
 }
 
 export async function autoResumeBaileysIfSaved(): Promise<void> {
+  const generation=lifecycleGeneration;
   if (cloudEnabled) await inspectCloudSession();
+  if(generation!==lifecycleGeneration) return;
   if (hasSavedCreds() && !activeSock) {
     try {
       await startSocket();
     } catch (err) {
+      if(manualDisconnect) return;
       status = 'error';
       lastError = err instanceof Error ? err.message : 'Failed to resume saved WhatsApp session.';
       scheduleReconnect();

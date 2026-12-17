@@ -12,6 +12,8 @@ import {
   disconnectBaileysSession,
   getBaileysStatus,
   refreshBaileysGroups,
+  runSocketDiagnostics,
+  restartSocketPreservingSession,
   requestPairingForNumber,
 } from './server/baileysManager.ts';
 import {
@@ -706,6 +708,16 @@ async function startServer() {
   // ── BAILEYS WHATSAPP MULTI-DEVICE (PAIRING CODE & GROUPS) ──
   app.get('/api/baileys/status', (_req: Request, res: Response) => {
     res.json(getBaileysStatus());
+  });
+
+  app.post('/api/baileys/guardian/:action', async (req,res)=>{
+    if(!adminPassword) return res.status(403).json({error:'Configure ADMIN_PASSWORD first.'});
+    if(!getRuntimeStatus().isActive) return res.status(409).json({error:'Server is on standby.'});
+    try {
+      if(req.params.action==='diagnose') return res.json(await runSocketDiagnostics());
+      if(req.params.action==='restart') return res.json(await restartSocketPreservingSession());
+      return res.status(404).json({error:'Unknown action'});
+    } catch(error){return res.status(409).json({error:error instanceof Error?error.message:'Socket action failed'});}
   });
 
   app.post('/api/baileys/pair', async (req: Request, res: Response) => {
