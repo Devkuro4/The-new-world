@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {localConversationReply,validateConversationReply,isNoEchoCorrection} from './conversationQuality.ts';
+const h=[{role:'user',content:'are you serious?'},{role:'assistant',content:'sure you are'}];
+for(const x of ["I'm not",'Nothing','okay','lol','umm','What about me?']) assert.equal(localConversationReply(x,h,'sure you are',true,true),undefined,x);
+assert.equal(localConversationReply('gm',h,undefined,false,true),'morning');
+assert.equal(localConversationReply('hi',h,'somebody else',false,true),undefined);
+assert.equal(localConversationReply("I'm alr you?",h,'not bad, you?',true,true),'not bad either');
+assert.equal(validateConversationReply('Nothing','nothing.',h),'mhm');
+assert.equal(validateConversationReply("I'm not","What you're saying?",h),'alright then');
+assert.equal(validateConversationReply('hi','hi',[]),'hi');
+assert.equal(validateConversationReply('why?', 'sure you are',h),'');
+assert.equal(validateConversationReply('what about me?', 'you’re tolerable ig',h),'you’re tolerable ig');
+assert.equal(isNoEchoCorrection("Don't repeat after me"),true);
+assert.equal(isNoEchoCorrection('stop parroting me'),true);
+assert.equal(isNoEchoCorrection('explain why you repeat after me'),false);
+console.log('Conversation quality regression tests passed');

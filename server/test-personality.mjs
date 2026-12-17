@@ -14,8 +14,8 @@ assert.ok(wa.includes("voiceToken !== 'vn'"));
 console.log('PASS: shared personality policy and integration anchors');
 
 for (const [input, expected] of [['hi','hey'],['umm','hm?'],['gm','morning'],['GM!','morning'],['hi explain recursion',undefined],['I am the best',undefined]]) assert.equal(neutralChatReply(input),expected);
-assert.ok(engine.includes('safeLocal ? neutralChatReply(input) ?? casualStatusReply(input, previous)'));
-assert.ok(engine.includes('!params.quotedText || params.quotedFromBot'));
+assert.ok(engine.includes('localConversationReply(input, history, params.quotedText, params.quotedFromBot'));
+assert.ok(engine.includes('validateConversationReply(input, rawReply'));
 assert.equal(casualStatusReply('Hydd'), 'not bad, you?');
 assert.equal(casualStatusReply("I'm alr you?", 'not bad, you?'), 'not bad either');
 assert.equal(casualStatusReply('wbu', 'how are you?'), 'not bad either');
