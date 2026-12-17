@@ -1,3 +1,4 @@
+import { MessageReceipts, OutgoingReceipts, captionCoversReply } from './messageDedup.ts';
 import { SocketGuardian } from './socketGuardian.ts';
 import { sleepIntent, modeAllows, technicalFailure, shouldReportReplyError, safeDiagnostic, quietFallback } from './chatControl.ts';
 import { conversationPolicy } from './pieckPersonality.ts';
@@ -28,6 +29,7 @@ import path from 'node:path';
 import makeWASocket, {
   Browsers,
   generateWAMessageFromContent,
+  generateMessageIDV2,
   proto,
   DisconnectReason,
   downloadMediaMessage,
@@ -94,6 +96,8 @@ function isFreshAppend(timestamp: unknown, now: number, opened: number): boolean
 }
 
 let activeSock: WASocket | null = null;
+const receiveDetach = new WeakMap<WASocket, () => void>();
+function detachReceive(sock: WASocket): void { receiveDetach.get(sock)?.(); receiveDetach.delete(sock); }
 let status: BaileysConnectionStatus = 'disconnected';
 let pairingCode: string | null = null;
 let pairingPhone: string | null = null;
@@ -134,8 +138,8 @@ const cardBattleTimer = setInterval(async () => {
 }, 30_000);
 cardBattleTimer.unref();
 
-const sentMessageIds = new Set<string>();
-const observedMessageIds = new Set<string>();
+const sentMessageIds = new OutgoingReceipts();
+const observedMessageIds = new MessageReceipts();
 const groupMetadataCache = new Map<string, { meta: GroupMetadata; fetchedAt: number }>();
 const recentMessages = new Map<string, number[]>();
 const socialRecent = new Map<string, number[]>();
@@ -185,10 +189,6 @@ gameTimer.unref();
 function trackSentId(id?: string | null): void {
   if (!id) return;
   sentMessageIds.add(id);
-  if (sentMessageIds.size > 500) {
-    const first = sentMessageIds.values().next().value;
-    if (first) sentMessageIds.delete(first);
-  }
 }
 
 function hasSavedCreds(): boolean {
@@ -463,6 +463,7 @@ async function relayCompactPreview(sock: WASocket, jid: string, quoted: WAMessag
   const ext = generated.message.extendedTextMessage;
   if (!ext) throw new Error('Missing extended text message');
   ext.contextInfo = proto.ContextInfo.fromObject({...ext.contextInfo, ...content.contextInfo});
+  trackSentId(generated.key.id);
   await sock.relayMessage(jid, generated.message, {messageId: generated.key.id});
   countTraffic('other', Buffer.byteLength(JSON.stringify(generated.message)) + 2048);
   previewRetryAfter = 0;
@@ -475,6 +476,7 @@ async function relayReference(sock:WASocket,jid:string,key:string,kind:'audio'|'
     const body={...media,...(kind==='video'?{caption:caption||'',gifPlayback:true}:{}),...(mentions?.length?{contextInfo:{mentionedJid:mentions}}:{})};
     const generated=generateWAMessageFromContent(jid,proto.Message.fromObject(kind==='audio'?{audioMessage:body}:{videoMessage:body}),{userJid:account,quoted});
     if(!generated.message||!generated.key.id)throw new Error('Invalid media reference');
+    trackSentId(generated.key.id);
     await sock.relayMessage(jid,generated.message,{messageId:generated.key.id});
     countTraffic('other',Buffer.byteLength(JSON.stringify(generated.message))+2048);trackSentId(generated.key.id);return true;
   }catch{forgetMediaRef(account,key);return false;}
@@ -496,7 +498,10 @@ function installBandwidthGuard(sock:WASocket){
       if(Buffer.isBuffer(value)){if(!reserveUpload(bucket,value.length))throw new Error('Monthly media bandwidth protection is active.');}else if(bandwidthGuardEnabled()){throw new Error('Unknown media size under bandwidth protection.');}
     }else{countTraffic('other',Math.min(64_000,Buffer.byteLength(JSON.stringify(content)))+512);}
     if(activeSock!==sock) throw Error('Socket changed before send');
-    const sent = await original(jid,content,options);
+    const messageId = options?.messageId || generateMessageIDV2(sock.user?.id);
+    trackSentId(messageId);
+    const sent = await original(jid,content,{...options,messageId});
+    trackSentId(sent?.key?.id);
     if (activeSock === sock && status === 'connected' && jid.endsWith('@g.us') && sent?.key?.id) guardian.sent();
     return sent;
   }) as WASocket['sendMessage'];
@@ -666,6 +671,7 @@ export async function sendBotReply(
   }
 
   let imageSent = false;
+  let completeCaptionSent = false;
 
   if ((reply.imageBuffer || reply.imageUrl) && !imageSent) {
     try {
@@ -703,6 +709,8 @@ export async function sendBotReply(
         );
         trackSentId(imageMessage?.key?.id);
         imageSent = true;
+        completeCaptionSent = captionCoversReply(caption, finalText);
+        if (completeCaptionSent && imageMessage?.key?.id) onTextSent?.(imageMessage.key.id);
       }
     } catch (err) {
       console.warn('[Baileys] reply image send failed, continuing with text:', err instanceof Error ? err.message : err);
@@ -721,7 +729,7 @@ export async function sendBotReply(
       } catch(err) { previewRetryAfter = Date.now() + 300000; console.warn('[Preview] Falling back to plain text', err instanceof Error ? err.message : err); }
     }
 
-    if (!imageSent || hasExplicitImage) {
+    if (!imageSent || (hasExplicitImage && !completeCaptionSent)) {
       // Long menus are sent in consecutive readable chunks rather than silently cut off.
       const chunks: string[] = [];
       let remainder=reply.handler === 'Preview Test' ? `${finalText}\nText fallback (preview not sent).` : finalText;
@@ -1007,7 +1015,7 @@ export async function restartSocketPreservingSession(reason='Owner requested res
   const sock=activeSock;
   if(manualDisconnect || status !== 'connected' || !sock || !hasSavedCreds()) throw Error('No active saved session to restart.');
   guardian.recovery(reason); recoveryNotice=reason;
-  activeSock=null; status='connecting'; lifecycleGeneration++;
+  activeSock=null; detachReceive(sock); status='connecting'; lifecycleGeneration++;
   try { sock.end(undefined); } catch { /* already closed */ }
   scheduleReconnect();
   return getBaileysStatus();
@@ -1098,6 +1106,7 @@ async function createSocket(generation:number): Promise<WASocket> {
     }
 
     if (connection === 'close') {
+      detachReceive(sock);
       const statusCode = (lastDisconnect?.error as { output?: { statusCode?: number } })?.output?.statusCode;
       const isLoggedOut = statusCode === DisconnectReason.loggedOut;
       console.warn(`[WA connection] closed; code=${statusCode ?? 'unknown'}`);
@@ -1163,7 +1172,7 @@ async function createSocket(generation:number): Promise<WASocket> {
     }
   });
 
-  sock.ev.on('messages.upsert', (upsert) => {
+  const onMessagesUpsert = (upsert: import('@whiskeysockets/baileys').BaileysEventMap['messages.upsert']) => {
     if (activeSock !== sock) return;
     const external = upsert.messages.filter(msg => !msg.key.fromMe && msg.key.remoteJid?.endsWith('@g.us') && msg.message && (upsert.type === 'notify' || isFreshAppend(msg.messageTimestamp, Date.now(), socketOpenedAt)));
     guardian.received(external.length>0);
@@ -1173,6 +1182,7 @@ async function createSocket(generation:number): Promise<WASocket> {
 
     void Promise.all(upsert.messages.map(async msg => {
       const finishGuardian=guardian.begin();
+      let releaseReceipt: (() => void) | undefined;
       let playKeys: string[] = [];
       let stopTyping: (()=>void)|undefined;
       let typingStarted=0;
@@ -1180,6 +1190,7 @@ async function createSocket(generation:number): Promise<WASocket> {
       let watchdog: ReturnType<typeof setTimeout> | undefined;
       const started=performance.now();let metaMs=0,engineMs=0,sendMs=0;let measuredCommand=false;
       try {
+        if (activeSock !== sock) return;
         if (!msg.message) { receiveLog('ignored: empty message'); return; }
         if (msg.key.id && sentMessageIds.has(msg.key.id)) return;
 
@@ -1214,11 +1225,10 @@ async function createSocket(generation:number): Promise<WASocket> {
 
         const senderJid = userJid(msg.key.participant) ?? userJid(msg.key.participantAlt) ?? (msg.key.fromMe ? userJid(sock.user?.id) : !isGroup ? userJid(remoteJid) : undefined);
         if (!senderJid) { receiveLog('ignored: missing sender identity', isCommand); return; }
+        if (isCommand && !msg.key.id) { receiveLog('ignored: command without a message ID', true); return; }
         if (msg.key.id) {
-          const key = remoteJid + ':' + msg.key.id;
-          if (observedMessageIds.has(key)) { receiveLog('ignored: duplicate message', isCommand); return; }
-          observedMessageIds.add(key);
-          if (observedMessageIds.size > 20000) observedMessageIds.delete(observedMessageIds.values().next().value!);
+          releaseReceipt = observedMessageIds.claim(remoteJid, msg.key.id);
+          if (!releaseReceipt) { receiveLog('ignored: duplicate message', isCommand); return; }
         }
         if (isConfessionDm) {
           const token=rawText.trim().split(/\s+/)[0].toLowerCase();
@@ -1445,6 +1455,7 @@ async function createSocket(generation:number): Promise<WASocket> {
           if(lastPlay.size>5000)for(const [id,t] of lastPlay)if(now-t>=30_000)lastPlay.delete(id);
           playKeys = keys; keys.forEach(id=>{activePlayUsers.add(id);lastPlay.set(id,now);});
         }
+        if (activeSock !== sock) return;
         stage = 'engine';
         const engineStart=performance.now();
         if(isGroup && !isCommand && respondNormally && currentMode !== 'off' && !botState.config.chatSleeping && botState.config.aiFallbackEnabled && typingIndicatorEnabled()) {
@@ -1452,6 +1463,7 @@ async function createSocket(generation:number): Promise<WASocket> {
         }
         const reply = await handleIncomingMessage(incoming);
         engineMs=performance.now()-engineStart;
+        if (activeSock !== sock) return;
         if (isGroup && modeToken !== 'mode' && !modeAllows(operatingMode(remoteJid), modeToken ? findCommand(modeToken)?.name || modeToken : '', senderRole === 'owner')) return;
 
         if (effect.hiddenAnnouncement && reply.status !== 'error' && reply.status !== 'blocked') {
@@ -1507,9 +1519,11 @@ async function createSocket(generation:number): Promise<WASocket> {
         lastError = err instanceof Error ? err.message : 'Message handler error';
         console.error('[Baileys] incoming message error:', err);
         void reportOwnerError(sock, 'Incoming message', err);
-      } finally { finishGuardian(); stopTyping?.(); if (watchdog) clearTimeout(watchdog); playKeys.forEach(id=>activePlayUsers.delete(id)); if(measuredCommand&&process.env.PIECK_LATENCY_LOG==='on')console.info(`[Latency] total=${Math.round(performance.now()-started)}ms metadata=${Math.round(metaMs)}ms engine=${Math.round(engineMs)}ms delivery=${Math.round(sendMs)}ms`); }
+      } finally { releaseReceipt?.(); finishGuardian(); stopTyping?.(); if (watchdog) clearTimeout(watchdog); playKeys.forEach(id=>activePlayUsers.delete(id)); if(measuredCommand&&process.env.PIECK_LATENCY_LOG==='on')console.info(`[Latency] total=${Math.round(performance.now()-started)}ms metadata=${Math.round(metaMs)}ms engine=${Math.round(engineMs)}ms delivery=${Math.round(sendMs)}ms`); }
     })).catch(error => console.error('[WA receive] Batch failed:', error));
-  });
+  };
+  sock.ev.on('messages.upsert', onMessagesUpsert);
+  receiveDetach.set(sock, () => sock.ev.off('messages.upsert', onMessagesUpsert));
 
   return sock;
 }
@@ -1528,6 +1542,7 @@ export async function requestPairingForNumber(
   lifecycleGeneration++; recoveryNotice='';
   clearReconnectTimer();
   if (activeSock) {
+    detachReceive(activeSock);
     try {
       activeSock.end(undefined);
     } catch {
@@ -1611,6 +1626,7 @@ export async function disconnectBaileysSession(): Promise<BaileysStatusSnapshot>
   lifecycleGeneration++; recoveryNotice='';
   clearReconnectTimer();
   if (activeSock) {
+    detachReceive(activeSock);
     try {
       await activeSock.logout();
     } catch {
@@ -1651,6 +1667,7 @@ export async function pauseBaileysForStandby(): Promise<BaileysStatusSnapshot> {
   const sock = activeSock;
   activeSock = null;
   if (sock) {
+    detachReceive(sock);
     try {
       sock.end(undefined);
     } catch {

@@ -1,0 +1,6 @@
+Based on Pieck-Conversation-Reliability-Cumulative.zip. Extract into project root and overwrite. No new environment variables or database migration.
+- Receipt ledger claims each eligible chat/message ID synchronously before async command effects; pins in-flight entries and retains completed IDs for up to six hours (50,000 completed receipts). Survives socket replacement in the same process, not process restarts or separate replicas.
+- Registers outbound Baileys IDs before transmission, including compact previews and media-reference relays. Preserves commands sent manually from the linked account.
+- Detaches the retired socket's application receive listener; guards processing before and after engine execution.
+- Avoids a second identical text message when a full image caption already includes the complete reply. Intentional follow-ups, differing captions, game notices and media remain allowed.
+- Tests: message receipt/caption logic, command recovery and socket guardian unit tests; syntax validation. No live WhatsApp or full application build verification. Existing same-ID deduplication was already present, so actual cause of the reported duplicate replies is not confirmed. Run only one active Render instance; shared database idempotency is not provided by this patch.
