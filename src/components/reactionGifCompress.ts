@@ -1,5 +1,5 @@
 // Browser-only animated GIF optimization. No network calls or external codecs.
-export const TARGET_GIF=300_000, MAX_SOURCE_GIF=12_000_000;
+export const TARGET_GIF=300_000, MAX_SOURCE_GIF=50_000_000;
 const MAX_PIXELS=4_000_000, MAX_FRAMES=360, MAX_DECODE_PIXELS=36_000_000;
 type Frame={pixels:Uint8Array;delay:number};
 // Fixed 256-entry palette, transparent index zero. Reset LZW dictionary before
@@ -27,7 +27,7 @@ type GifDecoder={tracks:{ready:Promise<void>;selectedTrack:{frameCount:number}|n
 type DecoderCtor=new(options:{data:ArrayBuffer;type:string})=>GifDecoder;
 export async function compressReactionGif(file:File):Promise<File>{
  if(file.size<=TARGET_GIF)return file;
- if(file.size>MAX_SOURCE_GIF)throw Error('Original GIF exceeds 12 MB safety limit');
+ if(file.size>MAX_SOURCE_GIF)throw Error('Original GIF exceeds 50 MB safety limit');
  const Decoder=(globalThis as unknown as {ImageDecoder?:DecoderCtor}).ImageDecoder;
  if(!Decoder)throw Error('Automatic GIF compression requires a recent Chromium browser (Chrome or Edge)');
  const data=await file.arrayBuffer(),header=new Uint8Array(data,0,Math.min(10,data.byteLength));
