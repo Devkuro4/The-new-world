@@ -1,3 +1,4 @@
+import {saveUploadedSprite,restoreUploadedSprites,restoreLocalUploadedSprites} from './server/spriteSync.ts';
 import {restoreBandwidth,flushBandwidth} from './server/bandwidth.ts';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -22,7 +23,7 @@ import {
   restoreCloudState,
   warmUpYtDlp,
 } from './server/botEngine.ts';
-import { hasGroqKey } from './server/groqClient.ts';
+import { hasGroqKey, getAiSettings, saveAiSettings } from './server/groqClient.ts';
 import { ASSET_DIR, getThumbImageUrl, resolveThumbKey } from './server/assets.ts';
 import { loadCardArtwork } from './server/cardBattleArtwork.ts';
 import { renderProfileCardBuffer } from './server/profileRenderer.ts';
@@ -110,6 +111,8 @@ async function processMetaWebhookBody(body: unknown): Promise<{ processed: numbe
 async function startServer() {
   const adminPassword = process.env.ADMIN_PASSWORD;
   if (cloudEnabled && !adminPassword) throw new Error('ADMIN_PASSWORD is required with cloud storage');
+  restoreLocalUploadedSprites();
+  await restoreUploadedSprites();
   await restoreCloudState();
   await restoreBandwidth();
   const app = express();
@@ -162,6 +165,16 @@ async function startServer() {
     if (!req.path.startsWith('/api/') || req.path === '/api/health' || req.path === '/api/webhook') return next();
     if (validSession(parseCookies(req.headers.cookie)[cookieName])) return next();
     res.status(401).json({ error: 'Authentication required.' });
+  });
+  // The AI configuration must never be writable on an unauthenticated deployment.
+  app.get('/api/ai/settings', (_req, res) => {
+    if (!adminPassword) return res.status(403).json({error:'Configure ADMIN_PASSWORD on Render first.'});
+    return res.json(getAiSettings());
+  });
+  app.put('/api/ai/settings', (req, res) => {
+    if (!adminPassword) return res.status(403).json({error:'Configure ADMIN_PASSWORD on Render first.'});
+    try { return res.json(saveAiSettings(req.body?.config, req.body?.preferred)); }
+    catch (error) { return res.status(400).json({error: error instanceof Error ? error.message : 'Invalid settings'}); }
   });
   const shutdown = () => { flushStateNow(); void Promise.allSettled([flushBotSnapshot(),flushBandwidth()]).finally(() => process.exit(0)); };
   process.once('SIGTERM', shutdown);
@@ -376,7 +389,7 @@ async function startServer() {
     res.status(201).json({ card });
   });
 
-  app.post('/api/card-battle/variants', (req: Request, res: Response) => {
+  app.post('/api/card-battle/variants', async (req: Request, res: Response) => {
     try {
       const catalogId = String(req.body?.catalogId || '').trim();
       const spriteDataUrl = String(req.body?.spriteDataUrl || '');
@@ -386,10 +399,8 @@ async function startServer() {
       if (!match) throw new Error('Upload a transparent PNG sprite.');
       const sprite = Buffer.from(match[1], 'base64');
       if (sprite.length < 100 || sprite.length > 5_000_000 || sprite.readUInt32BE(0) !== 0x89504e47) throw new Error('Sprite must be a PNG smaller than 5 MB.');
-      const id = `variant-${catalogId}`;
+      const id = collectible.battleId || `variant-${catalogId}`;
       const spriteName = `${id}.png`;
-      const spritePath = path.join(process.cwd(), 'server/cardBattle/sprites', spriteName);
-      fs.writeFileSync(spritePath, sprite);
       const rarityRank = ['C','UC','R','SR','SSR','UR'].indexOf(collectible.catalogRarity);
       const card = { id, name:collectible.name, series:collectible.series, version:catalogId, type, rarity:collectible.rarity,
         sprite:`sprites/${spriteName}`, sourceCardId:catalogId, reviewRequired:false,
@@ -397,12 +408,11 @@ async function startServer() {
       const kind=type==='Arcane'?'arcane':'physical',color='#69b8ff';
       const mv=(n:number,name:string,category:string,level:number,extra:Record<string,unknown>,style:string,intensity=1)=>({id:`${id}:${n}`,name,category,level,...extra,visual:{style,color:category==='healing'?'#70f4b1':color,intensity,variant:n}});
       const moves=[mv(1,'Quick Strike','attack',1,{power:.9,cooldown:0,kind},'slash'),mv(2,'Focused Blow','attack',1,{power:1.2,cooldown:1,kind},'dash'),mv(3,'Signature Assault','attack',1,{power:1.5,cooldown:2,kind},'burst'),mv(4,'Rising Force','attack',12,{power:1.65,cooldown:2,kind},'wave',2),mv(5,'Finishing Strike','attack',30,{power:1.85,cooldown:3,kind},'slash',2),mv(6,'Limit Break','ultimate',20,{power:2.6,cooldown:5,kind},'beam',3),mv(7,'Recover','healing',1,{heal:.18,cooldown:3},'heal'),mv(8,'Second Wind','healing',40,{heal:.3,cooldown:4},'heal',2),mv(9,'Mastery Strike','attack',80,{power:2.1,cooldown:4,kind},'barrage',3)];
-      const charactersPath=path.join(process.cwd(),'server/cardBattle/characters.json'),mapPath=path.join(process.cwd(),'server/cardBattle/card-artwork-map.json'),movesPath=path.join(process.cwd(),'server/cardBattle/moves.json');
-      const characters=JSON.parse(fs.readFileSync(charactersPath,'utf8')),artwork=JSON.parse(fs.readFileSync(mapPath,'utf8')),moveCatalog=JSON.parse(fs.readFileSync(movesPath,'utf8'));
-      const index=characters.findIndex((entry:any)=>entry.id===id);if(index>=0)characters[index]=card;else characters.push(card);artwork[id]=catalogId;moveCatalog[id]=moves;
-      fs.writeFileSync(charactersPath,JSON.stringify(characters,null,2)+'\n');fs.writeFileSync(mapPath,JSON.stringify(artwork,null,2)+'\n');fs.writeFileSync(movesPath,JSON.stringify(moveCatalog,null,2)+'\n');
-      battleRegistry.register(card,catalogId);battleMoves.register(id,moves);
-      res.status(index>=0?200:201).json({card,battleReady:true});
+      const existing = collectible.battleId ? battleRegistry.getCard(id) : undefined;
+      const registered = existing ? {...existing,sprite:card.sprite,reviewRequired:false} : card;
+      const registeredMoves = existing ? battleMoves.all(id) : moves;
+      await saveUploadedSprite({card:registered,catalogId,moves:registeredMoves,png:sprite.toString('base64')});
+      res.status(existing?200:201).json({card:registered,battleReady:battleRegistry.isBattleReady(id)});
     } catch (error) { res.status(400).json({error:error instanceof Error?error.message:'Unable to add battle card.'}); }
   });
 
@@ -606,16 +616,8 @@ async function startServer() {
         image_url: string;
         card_url: string;
       }>;
-      const artworkMap = JSON.parse(
-        fs.readFileSync(path.join(cardBattleDir, 'card-artwork-map.json'), 'utf8')
-      ) as Record<string, string>;
-
       const spritesByCardId = new Map<string, string[]>();
-      for (const [battleId, mappedCardId] of Object.entries(artworkMap)) {
-        const list = spritesByCardId.get(mappedCardId) ?? [];
-        list.push(battleId);
-        spritesByCardId.set(mappedCardId, list);
-      }
+      for (const entry of battleRegistry.collectibleList()) if(entry.battleId) spritesByCardId.set(entry.catalogId,[entry.battleId]);
 
       let selected = catalog;
       if (cardId) {

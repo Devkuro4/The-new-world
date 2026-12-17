@@ -44,3 +44,10 @@ socialCommand(aliasState,'court','sticker theft',c(A,B),10);socialCommand(aliasS
 assert.match(socialCommand(aliasState,'vote','1',c({id:'a-lid',name:'A',aliases:['a']}),120015).text,/cannot vote/);
 assert.match(socialCommand(aliasState,'vote','2',c(C),120016).text,/Vote recorded/);
 console.log('PASS: alternate identity restriction and unrelated voter eligibility');
+
+const courtUi={};const courtCtx={group:'court-ui',person:A,target:B,role:'everyone',prefix:'.'};
+const invite=socialCommand(courtUi,'court','sticker theft',courtCtx,10);
+assert.match(invite.text,/\.accept\n\.decline/);assert.doesNotMatch(invite.text,/Groq|private information|personal attacks/);
+assert.match(socialCommand(courtUi,'court','help',courtCtx,11).text,/configured AI provider/);
+assert.equal(courtUi['court-ui'].activity.phase,'invite');
+console.log('PASS: clean court invitation and help without mutating active case');

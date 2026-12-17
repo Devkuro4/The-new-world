@@ -1,0 +1,5 @@
+Ultra Saver, natural typing, sprite synchronization cumulative update.
+Extract over the existing project, preserving files not present in this archive. Redeploy normally.
+Includes the prior Court and AI Recovery update. No view-once saving command added.
+AI Configuration includes consumption mode and typing toggle. Sprite uploads use existing Supabase persistence and refresh the registry; previously lost sprites may need re-uploading.
+Live WhatsApp, Supabase, and full application build are not verified. Message batching and additional response caching are not included.
