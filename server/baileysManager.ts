@@ -1457,6 +1457,7 @@ async function createSocket(generation:number): Promise<WASocket> {
           messageId: msg.key.id || undefined,
           quotedMessageId: context?.stanzaId || undefined,
           quotedSenderId: context?.participant || undefined,
+          quotedFromBot: !!context?.participant && identityJids(context.participant, undefined, participants).some(jid => botJids.includes(jid)),
           text,
           quotedText: extractQuotedText(msg),
           mediaBuffer,

@@ -1,5 +1,5 @@
 import { createSerialQueue } from './operationDeadline.ts';
-export type AiContext = { source: string; chatMode: string; groupId?: string; messageId?: string; quotedMessageId?: string; quotedSenderId?: string; quotedText?: string };
+export type AiContext = { source: string; chatMode: string; groupId?: string; messageId?: string; quotedMessageId?: string; quotedSenderId?: string; quotedText?: string; quotedFromBot?: boolean };
 export type Turn = { role: 'user' | 'assistant'; content: string; timestamp: string };
 const anchors = new Map<string, { owner: string; thread: string }>();
 const latest = new Map<string, string>();
@@ -38,5 +38,5 @@ export function relevantMemories(notes: string[], input: string): string[] {
   return notes.map(note => ({note, score: words(note).filter(w => query.has(w)).length})).filter(x => x.score > 0).sort((a,b) => b.score-a.score).slice(0, 5).map(x => x.note);
 }
 export function chatPrompt(c: AiContext, name: string, input: string) {
-  return JSON.stringify({ currentSpeaker: name, currentMessage: input, quotedMessage: c.quotedText ? { author: c.quotedSenderId || 'unknown', text: c.quotedText.slice(0, 3500) } : undefined });
+  return JSON.stringify({ currentSpeaker: name, currentMessage: input, quotedMessage: c.quotedText ? { author: c.quotedFromBot ? 'Pieck (your previous reply)' : c.quotedSenderId || 'unknown', text: c.quotedText.slice(0, 3500) } : undefined });
 }

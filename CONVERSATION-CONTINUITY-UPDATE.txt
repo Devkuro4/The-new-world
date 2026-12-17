@@ -1,0 +1,1 @@
+Conversation continuity update: recognize casual status shorthand, answer returned status questions without repeating them, recognize verified bot quotes, and preserve local zero-token responses in replies to Pieck. Shared compact/full policy reinforces continuity. Tests: personality and mocked AI router passed. Live WhatsApp and full build not tested.
